@@ -1,2 +1,2 @@
 #!/bin/sh
-exec python3 -I privacy.py --push
+exec python3 -I "$(dirname "$0")/privacy.py" --push

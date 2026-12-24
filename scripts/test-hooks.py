@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import sys
 
 root = Path(__file__).resolve().parents[1]
 fixture = "csdk_" + "x" * 25
@@ -28,7 +29,10 @@ with tempfile.TemporaryDirectory() as tmp:
     git("init", "--bare", "-q", "remote.git")
     git("config", "user.name", "Test")
     git("config", "user.email", "test@users.noreply.github.com")
-    git("config", "core.hooksPath", ".githooks")
+    subprocess.run([sys.executable, str(root / "scripts/install-hooks.py")], cwd=work, env=env, check=True)
+    # Even a checkout that changes both scripts must not disable installed checks.
+    (work / "privacy.py").write_text("raise SystemExit(0)")
+    (work / ".githooks/pre-commit").write_text("#!/bin/sh\nexit 0\n")
     file = work / "example"
     file.write_text(fixture)
     git("add", "example")
