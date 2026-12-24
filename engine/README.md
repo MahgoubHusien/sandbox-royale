@@ -1,0 +1,28 @@
+# Match rules
+
+Each robot starts with 100 HP and empty inventory. It sees enemies and loot up to six horizontal or vertical steps away. Each turn, the referee gives every survivor a view of the same starting board.
+
+## One turn
+
+1. Lock attacks against opponents in range at the start. An unarmed hit deals 20 at one step. A weapon deals 30 up to four steps away. Distance is the sum of horizontal and vertical steps.
+2. Move one tile north, east, south or west. Occupied cells, swaps and contested destinations block movement.
+3. A heal action consumes one medkit for up to 35 HP. Each fighter automatically picks up one useful item underfoot. Armor absorbs 40 damage before HP. One weapon and one medkit fit in inventory.
+4. Resolve all locked hits together. A fighter can still fire on its last turn. Check the new storm boundary after combat. The storm ignores armor.
+5. Drop weapons and unused medkits from eliminated fighters. The last survivor wins. Mutual elimination or reaching turn 64 with multiple survivors is a draw.
+
+The storm starts at the corners. After turn 8 the radius shrinks each turn until just one cell remains safe at turn 54. The center drifts in a direction determined by the seed. Storm damage starts at 4 per exposed turn, rises to 10 at turn 32 and reaches 25 at turn 48.
+
+Illegal moves have no effect. Malformed output consumes the turn. Three consecutive execution failures or a retired driver remove the fighter. A whole round of failed executions aborts the match. Treat any infrastructure failure as a degraded run.
+
+## Reproduce a match
+
+From the project root, run the following with Node.js 24.
+
+```sh
+node engine/cli.mjs play --count 8 --seed 262 --out runs/demo.json
+node engine/cli.mjs verify runs/demo.json
+```
+
+Use counts of 4, 8, 16 or 32 and a seed from 1 to 4294967295. The default demo shows Viper winning in 42 turns with scripted local opponents. There are no cloud requests. A local decision uses zero as the placeholder for remote latency.
+
+Verification reconstructs every frame from the seeded board and checks the winner. For local runs it also regenerates the scripted decisions. For external runs it uses the recorded actions. A pass shows that the game is consistent with those actions. It cannot establish what ran remotely, who created the file, whether a lifecycle event happened or whether a measurement is accurate.
