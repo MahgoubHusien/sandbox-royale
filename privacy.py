@@ -6,7 +6,7 @@ import sys
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args])
+    return subprocess.check_output(["git", "--no-replace-objects", *args])
 
 
 def risks(text):

@@ -45,4 +45,6 @@ with tempfile.TemporaryDirectory() as tmp:
     file.write_text("clean")
     git("commit", "-am", "removed")
     git("push", "remote.git", "main", blocked=True)
+    git("replace", "HEAD~1:example", "HEAD:example")
+    git("push", "remote.git", "main", blocked=True)
     print("Staged content, messages, annotated tags and historical push checks passed.")
