@@ -1,30 +1,32 @@
 # Sandbox Royale
 
-Sandbox Royale is a battle royale where each robot will run its own strategy in a separate sandbox. When a robot loses, the controller will shut down its sandbox.
+Watch robots race for loot and fight inside a shrinking storm. Pick a robot to see what it knew, what it did and how the referee resolved the turn.
 
-**Current stage** — We're testing the controller before building the game. The local demo runs four Python counters. One fails on purpose. The other three must keep going.
+The included match uses **eight scripted local bots**. The experimental [ComputeSDK driver](cloud/README.md) runs each strategy in its own remote sandbox. Live placement, isolation, generation and teardown still need a real cloud run.
 
-## Try it locally
+## Watch a match
 
-Use Node.js 24, npm and Python 3 on macOS or Linux. No API key is needed.
+Use Node.js 24 and npm. No API key is needed.
 
 ```sh
 npm ci --ignore-scripts
-npm test
-npm run local
+npm run build
 ```
 
-On round 50, worker D stops before it increments its counter. Look for these lines in the output.
+Open `dist/index.html` in a WebGL 2 browser. Press play to start from spawn. Select a robot to follow it, then open **Details** to inspect a decision. Switch to **Tactical** to see the board.
 
-```text
-Round 50 [ 50, 50, 50, 49 ]
-Round 100 [ 100, 100, 100, 49 ]
+## Make your own replay
+
+```sh
+npm run match -- --count 16 --seed 7 --out runs/example.json
+npm run check-replay -- runs/example.json
+npm run build -- runs/example.json
 ```
 
-Each worker saves its count in a separate directory. This checks that state survives between rounds and that one failure leaves the others running. Local directories provide no security boundary.
+Choose 4, 8, 16 or 32 robots. The viewer also opens a match JSON directly. Verification rebuilds the game from its seed and decisions. It cannot authenticate a cloud recording.
 
-For a full local check, run `npm run verify` from a Git checkout. It runs the tests, checks a fresh counter run turn by turn and scans Git history and staged files for common privacy risks.
+## Development
 
-## Cloud experiment
-
-The next test uses [ComputeSDK](https://www.computesdk.com/) to run the same workload on E2B and Modal. Cloud execution and cleanup are still unverified. Read the [cloud guide](docs/cloud.md) before using credits.
+- `npm run verify` runs the tests, the [counter experiment](docs/cloud.md), 200 local matches, a demo build and Git privacy checks. Use a Git checkout with Python 3 on Linux or macOS.
+- `npm run smoke` exercises the viewer. `npm run movie` records the current build to `dist/royale.mp4` with FFmpeg. Set `CHROME` to your Chromium executable and optionally set `FPS` (default 24).
+- [Rules and results](engine/README.md) · [Architecture](docs/architecture.md) · [Cloud operator guide](cloud/README.md)
