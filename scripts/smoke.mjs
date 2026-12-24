@@ -1,6 +1,7 @@
 import { openViewer } from './browser.mjs'
 import assert from 'node:assert/strict'
 import { play } from '../engine/index.mjs'
+import { validateLifecycle } from '../web/lifecycle.js'
 
 const { page, browser } = await openViewer()
 const errors = []
@@ -33,12 +34,42 @@ try {
   assert.equal(await label('camera'), 'Following')
   await page.evaluate((n) => window.renderTurn(n), replay.frames.length - 1)
   assert.match(await label('result'), /FINAL RESULT/)
+  assert.equal(await page.locator('#fleet').isVisible(), false)
+  // Synthetic metadata tests presentation only, never cloud execution.
+  replay.mode = 'mock'
+  for (const bot of replay.roster) bot.strategy = 'Remote Python'
+  await upload()
+  await page.waitForFunction(() => document.querySelector('#mode').textContent === 'MOCK REPLAY')
+  assert.equal(await page.locator('#fleet').isVisible(), false)
+  replay.mode = 'cloud'
+  const worker = { id: 'S01', provider: 'modal' }
+  const turn = replay.frames.length - 1
+  replay.lifecycle = [
+    { ...worker, type: 'ready', turn: 0, ms: 50 },
+    { ...worker, type: 'destroying', turn, ms: 5000 },
+    { ...worker, type: 'unresolved', turn, ms: 6000 }
+  ]
+  await upload()
+  await page.locator('#fleet').waitFor({ state: 'visible', timeout: 5000 })
+  await page.evaluate((n) => window.renderTurn(n), turn)
+  assert.match(await label('fleet'), /unverified origin/)
+  assert.match(await label('totals'), /0 destroyed · 1 unresolved · 3 unknown/)
+  await page.evaluate(() => window.renderTurn(0))
+  assert.match(await label('totals'), /1 ready · 0 destroyed · 3 unknown/)
+  const [ready, , unresolved] = replay.lifecycle
+  assert.throws(() => validateLifecycle({ ...replay, lifecycle: [ready, unresolved] }), /lifecycle/)
+  assert.throws(
+    () => validateLifecycle({ ...replay, execution: [{ ...worker, provider: 'e2b' }] }),
+    /placement/
+  )
   replay.frames[0].bots[0].hp = 1
   await upload()
   await page.locator('#error').waitFor({ state: 'visible', timeout: 3000 })
   assert.match(await label('error'), /verify/)
   assert.deepEqual(errors, [])
-  console.log('Playback, inspector, camera, reload, mobile and rejection of modified state passed.')
+  console.log(
+    'Playback, inspector, camera, reload, mobile, lifecycle display and rejection of modified state passed.'
+  )
 } finally {
   await browser.close()
 }

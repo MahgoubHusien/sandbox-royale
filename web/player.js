@@ -1,3 +1,4 @@
+import { validateLifecycle, fleetSummary } from './lifecycle.js'
 import { createArena } from './arena.js'
 import { colorOf } from './robots.js'
 import { observation, verify } from '../engine/index.mjs'
@@ -45,7 +46,7 @@ function inspect(frame, id) {
   text('identity', name(id) + ' · ' + id)
   text(
     'facts',
-    `${row.hp} HP  ·  ${row.armor} armor  ·  ${row.medkits} kit\n${row.weapon ? 'Armed' : 'Unarmed'}  /  ${bot(id).strategy}\nSeed ${replay.seed}  ·  Turn ${frame.turn}\nGame state verified`
+    `${row.hp} HP  ·  ${row.armor} armor  ·  ${row.medkits} kit\n${row.weapon ? 'Armed' : 'Unarmed'}  /  ${replay.mode === 'mock' ? 'Simulated' : bot(id).strategy}\nSeed ${replay.seed}  ·  Turn ${frame.turn}\nGame state verified`
   )
   text(
     'action',
@@ -63,7 +64,8 @@ function inspect(frame, id) {
     decision ? JSON.stringify(observation(before, id, replay.size), null, 2) : 'No decision this turn'
   )
   text('feed', frame.events.map(eventText).join('\n') || 'No encounters')
-  const rows = (replay.lifecycle || []).filter((e) => e.id === id && e.turn <= frame.turn)
+  const rows =
+    replay.mode === 'cloud' ? replay.lifecycle.filter((e) => e.id === id && e.turn <= frame.turn) : []
   text(
     'log',
     replay.mode === 'local'
@@ -111,6 +113,7 @@ function draw() {
     button.setAttribute('aria-label', button.title)
   })
   const n = frame.bots.filter((b) => b.hp).length
+  if (replay.mode === 'cloud') text('totals', fleetSummary(replay, turn))
   text('alive', n + ' ALIVE')
   text('stamp', 'T ' + String(turn).padStart(2, '0') + ' / ' + end)
   text('hp', row.hp ? row.hp + ' HP' : 'OUT')
@@ -125,7 +128,9 @@ function draw() {
   const provider =
     replay.mode === 'cloud'
       ? replay.execution?.find((e) => e.id === actor)?.provider || 'Unknown'
-      : bot(actor).strategy
+      : replay.mode === 'mock'
+        ? 'Simulated'
+        : bot(actor).strategy
   text('caption', actor + '  /  ' + provider + '  ·  ' + (row.hp ? state : 'Eliminated'))
   const death = replay.frames
     .slice(Math.max(0, turn - 1), turn + 1)
@@ -163,13 +168,8 @@ function follow(id) {
 }
 function load(r) {
   verify(r)
-  if (
-    !Array.isArray(r.lifecycle) ||
-    r.lifecycle.some((e) => !e || typeof e.provider !== 'string') ||
-    (r.execution !== undefined &&
-      (!Array.isArray(r.execution) || r.execution.some((e) => !e || typeof e.provider !== 'string')))
-  )
-    throw Error('Invalid provenance')
+  if (r.mode === 'cloud') validateLifecycle(r)
+  el('fleet').hidden = r.mode !== 'cloud'
   arena?.dispose()
   replay = r
   end = r.frames.length - 1
@@ -184,7 +184,7 @@ function load(r) {
     button.onclick = () => follow(b.id)
     el('roster').append(button)
   })
-  text('mode', r.mode.toUpperCase() + ' REPLAY')
+  text('mode', r.mode === 'cloud' ? 'CLOUD LOG*' : r.mode.toUpperCase() + ' REPLAY')
   $('aside').hidden = true
   reset()
   lastCard = ''

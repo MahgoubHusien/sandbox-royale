@@ -482,3 +482,27 @@ pre {
     padding: 3px;
   }
 }
+#fleet {
+  position: fixed;
+  top: calc(var(--pad) + 64px);
+  left: var(--pad);
+  max-width: min(255px, 45vw);
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--panel);
+  font: bold 11px/1.4 monospace;
+  color: var(--ice);
+}
+#totals {
+  display: block;
+  color: white;
+}
+@media (max-width: 850px) {
+  #fleet {
+    font-size: 10px;
+    max-width: 175px;
+  }
+  #fleet:not([hidden]) ~ #news {
+    top: 180px;
+  }
+}
