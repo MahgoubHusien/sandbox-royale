@@ -1,6 +1,7 @@
+import { verifyLocal } from './scripts/verify-local.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,rmSync} from 'node:fs'
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {run,validate,host} from './probe.mjs'
@@ -49,3 +50,17 @@ for(const fault of ['wrong host','partial create','normal','delete failed']){
     assert.equal(live.size,fault==='delete failed'?1:0)
   })
 }
+
+
+test('local report must account for each turn even when totals match', () => {
+  const report = JSON.parse(readFileSync(new URL('./local-report.json', import.meta.url)))
+  verifyLocal(report)
+  report.events[0] = report.events[1]
+  assert.throws(() => verifyLocal(report), /Duplicate/)
+})
+
+test('local report must show the survivors finished after the fault', () => {
+  const report = JSON.parse(readFileSync(new URL('./local-report.json', import.meta.url)))
+  report.events = report.events.filter(e => e.alias !== 'C' || e.turn <= 50)
+  assert.throws(() => verifyLocal(report), /Missing worker events/)
+})

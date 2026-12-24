@@ -23,6 +23,8 @@ Round 100 [ 100, 100, 100, 49 ]
 
 Each worker saves its count in a separate directory. This checks that state survives between rounds and that one failure leaves the others running. Local directories provide no security boundary.
 
+For a full local check, run `npm run verify` from a Git checkout. It runs the tests, checks a fresh counter run turn by turn and scans Git history and staged files for common privacy risks.
+
 ## Cloud experiment
 
 The next test uses [ComputeSDK](https://www.computesdk.com/) to run the same workload on E2B and Modal. Cloud execution and cleanup are still unverified. Read the [cloud guide](docs/cloud.md) before using credits.
