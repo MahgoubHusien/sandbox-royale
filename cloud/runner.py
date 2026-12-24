@@ -57,6 +57,8 @@ def run(state, generated):
         action, memory = json.load(result)
     if not isinstance(memory, dict) or not isinstance(action, dict):
         raise ValueError("invalid decision")
+    if len(json.dumps(memory, allow_nan=False)) > 2048:
+        raise ValueError("private memory exceeds 2 KiB")
     record = {"id": saved["id"], "turn": state["turn"], "memory": memory}
     Path("memory.next").write_text(json.dumps(record, allow_nan=False))
     os.replace("memory.next", store)
