@@ -10,7 +10,7 @@ if (command === 'play') {
     args,
     options: {
       count: {type: 'string', default: '8'},
-      seed: {type: 'string', default: '262'},
+      seed: {type: 'string', default: '317'},
       out: {type: 'string', default: 'runs/demo.json'}
     }
   })

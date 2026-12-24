@@ -1,14 +1,21 @@
 {
   "name": "sandbox-royale",
   "version": "1.0.0",
-  "description": "",
+  "description": "A deterministic battle royale and 3D replay viewer for sandboxed strategies",
   "scripts": {
-    "test": "node --test test.mjs",
+    "test": "node --test test.mjs engine/*.test.mjs cloud/*.test.mjs",
     "local": "node probe.mjs local",
     "plan": "node probe.mjs plan",
     "cloud": "node probe.mjs cloud",
     "cleanup": "node probe.mjs cleanup",
-    "verify": "npm test && node scripts/verify-local.mjs && python3 privacy.py"
+    "verify": "npm test && node scripts/verify-local.mjs && npm run sweep && npm run build && npm run check-replay -- dist/match.json && python3 privacy.py --test && python3 privacy.py",
+    "build": "node scripts/build.mjs",
+    "match": "node engine/cli.mjs play",
+    "check-replay": "node engine/cli.mjs verify",
+    "sweep": "node engine/sweep.mjs",
+    "movie": "node scripts/movie.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "fleet": "node cloud/cli.mjs"
   },
   "keywords": [],
   "author": "",

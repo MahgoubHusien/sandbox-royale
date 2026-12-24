@@ -22,3 +22,9 @@
 - Keep credentials, private manifests, dependency folders and raw runs out of Git. Repeat the privacy check before release. Review screenshots, logs and public artifacts separately.
 - Obtain authorization for cloud usage and external changes. Keep the repo private until the owner approves publication. Do not rewrite shared history or merge without authorization.
 - Group related commits in a pull request when authorized. Report commit hashes, checks and unresolved risks.
+
+## Milestone review
+
+- The builder owns a scoped change and its regression tests. At changes to lifecycle, game rules, or release behavior, ask an independent read-only reviewer to find a counterexample. If unavailable, label the review as self-review. Keep cloud credentials out of review contexts.
+- Run `npm run verify` and `npm run smoke` in a Git checkout before delivery. The first checks game rules, mocks, local counters, replay determinism and privacy. The second needs Chromium. Keep these checks independent of cloud credits.
+- Use docs/contract.md as the shared interface. Report the measured result, the strongest remaining uncertainty and the next action. Avoid claiming provenance from replay consistency.
