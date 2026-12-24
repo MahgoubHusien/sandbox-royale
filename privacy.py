@@ -1,0 +1,70 @@
+"""Offline checks on staged content and all reachable Git history. Never echo matches."""
+from pathlib import PurePosixPath
+import re
+import subprocess
+import sys
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def risks(text):
+    rules = {
+        "credential": r"(?i)(?:github_pat_|gh[pousr]_|sk-|ngrok_|AKIA|ASIA)[A-Za-z0-9_-]{15,}|-----BEGIN [A-Z ]*PRIVATE[ ]KEY-----",
+        "literal secret": r"""(?i)(?:api[_-]?key|passw(?:or)?d|token|secret|authorization|authtoken)["']?\s*[:=]\s*["']?[a-z0-9_.+/=-]{8,}|bearer\s+[a-z0-9_.-]{10,}""",
+        "private path": r"(?i)/(?:Users|home|workspace/scratch)/[^/\s]+/|[A-Z]:\\Users\\",
+        "URL credentials": r"https?://[^\s/]+:[^\s/]+@|[?&](?:sig|X-Amz-Signature|access_token)=",
+        "email": r"(?i)[\w.+-]+@[\w.-]+\.[a-z]{2,}",
+    }
+    text = text.replace("codex@openai.com", "")
+    text = re.sub(r"[\w.+-]+@users\.noreply\.github\.com\b", "", text)
+    return [name for name, pattern in rules.items() if re.search(pattern, text)]
+
+
+def main():
+    if "--test" in sys.argv:
+        for fake in ["ghp_" + "x"*25, "a@"+"b.example", "token="+"x"*18, "/"+"home/person/file"]:
+            assert risks(fake)
+        assert not risks("process.env.COMPUTE_API_KEY")
+        return
+    found = set()
+    seen = set()
+
+    def check(oid, text):
+        for reason in risks(text):
+            found.add((oid[:10], reason))
+
+    def blobs(rows):
+        for row in rows.split(b"\0"):
+            if not row:
+                continue
+            meta, path = row.split(b"\t", 1)
+            oid = meta.split()[-2 if meta.endswith(b" 0") else -1].decode()
+            path = path.decode(errors="replace")
+            check(oid, path)
+            parts = PurePosixPath(path.lower()).parts
+            if set(parts) & {"runs","snapshots","secrets","replays","private.json",".npmrc",".netrc"} or parts[-1].startswith(".env") or path.endswith((".key",".pem",".har",".p12",".log",".sqlite")):
+                found.add((oid[:10], "sensitive filename"))
+            if oid in seen:
+                continue
+            seen.add(oid)
+            data = git("cat-file", "blob", oid)
+            if b"\0" in data:
+                found.add((oid[:10], "binary needs manual review"))
+            else:
+                check(oid, data.decode(errors="replace"))
+
+    commits = git("rev-list","--all").decode().splitlines()
+    for oid in commits:
+        check(oid, git("cat-file","commit",oid).decode(errors="replace"))
+        blobs(git("ls-tree","-rz",oid))
+    blobs(git("ls-files","--stage","-z"))
+    print(len(commits), "commits,", len(seen), "unique file versions,", len(found), "flags")
+    for oid, reason in sorted(found):
+        print(oid, reason)
+    sys.exit(bool(found))
+
+
+if __name__ == "__main__":
+    main()
