@@ -1,7 +1,24 @@
-# Sandbox Royale development
+# Working on Sandbox Royale
 
-- During implementation, commit each small, coherent change locally once its relevant checks pass. Pair new behavior with its regression tests. Separate unrelated fixes, refactors and documentation. Use short imperative subjects with feat, fix, test, docs, refactor or chore prefixes.
-- Inspect git status and the diff before editing. Stage only intended files or hunks. Review git diff --cached and run git diff --cached --check. Preserve other people's work. Never commit credentials, private manifests, node_modules or raw run folders.
-- For Phase 0 run npm test and, for orchestration changes, npm run local. Treat local and mock results separately from cloud evidence. Do not consume credits or make external changes without the user's authorization for that scope.
-- Use a topic branch for each subsequent feature. Keep related small commits together in a PR when publishing is authorized. Do not rewrite shared history or merge without authorization. Report commit hashes, checks and outstanding risks.
-- Run python3 privacy.py after staging and before release. Review flagged content privately. Inspect screenshots, logs and public artifacts separately. Keep the repository private until the owner explicitly approves publication.
+## Design and code
+
+- Follow the language's idioms and the repository's formatting. Use concrete names, small functions and explicit inputs and outputs. Comment on surprising decisions and constraints.
+- Keep provider calls in the controller. Keep game rules independent of provider APIs and rendering. The renderer reads recorded events and never provisions compute.
+- Prefer the simplest design that meets the current requirement. Introduce a new abstraction, service or dependency only when it solves a specific problem.
+- Make resource ownership clear. Cover partial failures and cleanup in tests. Never run generated strategies on the host.
+
+## Writing for readers
+
+- Start a README with what the project does today, how to try it and the expected result. Mark planned features clearly.
+- Use short sentences and concrete examples. Use technical terms when they add precision and explain unfamiliar ones in context.
+- Move operational details to linked guides. Keep agent instructions here. Verify pasted commands from a fresh checkout when possible.
+- Distinguish local, simulated and cloud results. Only claim what the evidence supports.
+
+## Changes and checks
+
+- Check Git status and the diff before editing. Preserve unrelated changes. Work on a topic branch.
+- Commit one coherent change at a time with its regression tests. Separate unrelated refactors, fixes and docs. Use short imperative subjects prefixed with feat, fix, test, docs, refactor or chore.
+- Run `npm test` and, for controller changes, `npm run local`. Stage only intended changes. Review `git diff --cached`, then run `git diff --cached --check` and `python3 privacy.py`.
+- Keep credentials, private manifests, dependency folders and raw runs out of Git. Repeat the privacy check before release. Review screenshots, logs and public artifacts separately.
+- Obtain authorization for cloud usage and external changes. Keep the repo private until the owner approves publication. Do not rewrite shared history or merge without authorization.
+- Group related commits in a pull request when authorized. Report commit hashes, checks and unresolved risks.
