@@ -123,14 +123,21 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, turnMs = 6000
   const execution = []
   const blocked = new Set()
   let turn = 0
+  let persistenceFailed = false
 
   function checkTime() {
-    if (signal?.aborted || elapsed() >= ttlMs - 120_000) throw Error('Match stopped')
+    if (persistenceFailed || signal?.aborted || elapsed() >= ttlMs - 120_000) throw Error('Match stopped')
   }
 
   function record(worker, type) {
     lifecycle.push({ id: worker.id, turn, type, provider: worker.provider, ms: elapsed() })
-    checkpoint()
+    // A full disk must never prevent destruction of other resources.
+    try {
+      checkpoint()
+    } catch {
+      persistenceFailed = true
+      if (type === 'ready') throw Error('Cannot persist run state')
+    }
   }
 
   async function prepare(generate) {
@@ -219,7 +226,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, turnMs = 6000
 
   async function close() {
     await batches(workers, worker => retire(worker.id))
-    return workers.every(w => w.state === 'destroyed' || w.state === 'new')
+    return !persistenceFailed && workers.every(w => w.state === 'destroyed' || w.state === 'new')
   }
   return { prepare, decide, retire, close, lifecycle, execution }
 }

@@ -122,3 +122,20 @@ test('failed isolation preflight prevents generation', async () => {
   assert.equal(calls, 0)
   assert.equal(await driver.close(), true)
 })
+
+test('a failed journal write does not block cleanup of any known worker', async () => {
+  let diskFull = false
+  const { driver, live } = mock(8, { checkpoint() { if (diskFull) throw Error('Disk full') } })
+  await driver.prepare()
+  diskFull = true
+  assert.equal(await driver.close(), false)
+  assert.equal(live.size, 0)
+})
+
+test('a failed creation checkpoint still destroys the instances just created', async () => {
+  let writes = 0
+  const { driver, live } = mock(4, { checkpoint() { if (++writes > 4) throw Error('Disk full') } })
+  await assert.rejects(driver.prepare(), /Disk full/)
+  assert.equal(await driver.close(), false)
+  assert.equal(live.size, 0)
+})
