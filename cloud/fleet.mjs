@@ -21,7 +21,8 @@ function hourly(rate) {
   return rate.usd * 3600 / costPerSecond[rate.per]
 }
 
-export async function plan(api, count, ceiling) {
+export async function plan(api, count, ceiling, pilot = false) {
+  let available = Infinity
   if (![4, 8, 16, 32].includes(count)) throw Error('Invalid fleet size')
   const placements = await Promise.all(providers.map(async provider => {
     const p = await api.plan(options(provider, ceiling))
@@ -30,8 +31,23 @@ export async function plan(api, count, ceiling) {
     }
     const perHour = hourly(p.rate)
     if (ceiling !== undefined && perHour > ceiling) throw Error('Rate exceeds ceiling')
-    return { provider, perHour, quantity: count / 2, holdEachUsd: p.requiredHoldUsd }
+    const placement = { provider, perHour, quantity: count / 2, holdEachUsd: p.requiredHoldUsd }
+    if (pilot) {
+      if (!Number.isFinite(p.creditBalanceUsd)) throw Error('Missing account balance')
+      available = Math.min(available, p.creditBalanceUsd)
+      const estimate = p.estimatedCostUsd ?? perHour / 4
+      if (!Number.isFinite(estimate) || estimate < 0) throw Error('Invalid provider estimate')
+      placement.estimateEachUsd = Math.max(estimate, perHour / 4)
+    }
+    return placement
   }))
+  if (pilot) {
+    const reserved = placements.reduce((sum,p) =>
+      sum + Math.max(p.holdEachUsd, p.estimateEachUsd) * p.quantity, 0)
+    if (!Number.isFinite(reserved) || reserved > available || reserved > count * ceiling / 4) {
+      throw Error('Fleet cost or hold exceeds available pilot funds')
+    }
+  }
   const atQuotedRatesUsd = placements.reduce((sum, p) => sum + p.perHour * p.quantity / 4, 0)
   return { placements, ttlMs, atQuotedRatesUsd, worstComputeUsd: ceiling && ceiling * count / 4 }
 }

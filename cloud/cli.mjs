@@ -83,7 +83,7 @@ async function main() {
   const inference = command === 'run' && opts.generated
     ? broker({ ...(config ?? modelConfig(process.env)), ids: workers.map(w => w.id), hybrid: opts.hybrid })
     : undefined
-  const quote = await plan(api, count, ceiling)
+  const quote = await plan(api, count, ceiling, Boolean(pilot))
   if (pilot) {
     console.log(pilot)
     checkPilotQuote(quote, pilot)

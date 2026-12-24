@@ -73,3 +73,17 @@ runpy.run_path(sys.argv[0],run_name='__main__')
     env:{PATH:process.env.PATH, COMPUTE_API_KEY:'demo',OPENAI_API_KEY:'demo'} })
   assert.equal(result.status,0,result.stderr)
 })
+
+import { plan } from './fleet.mjs'
+
+test('combined placement costs fit one balance and remain private', async () => {
+  const response = {ok:true,rate:{usd:0.4,per:'hour'},creditBalanceUsd:0.49,requiredHoldUsd:0.11}
+  const api = { async plan({only}) { return {...response, placement:{provider:only[0]}} } }
+  const quote = await plan(api,4,0.5,true)
+  assert.ok(!JSON.stringify(quote).includes('0.49'))
+  response.estimatedCostUsd = 0.25
+  await assert.rejects(plan(api,4,0.5,true),/funds/)
+  response.estimatedCostUsd = 0.10
+  response.creditBalanceUsd = 0.2
+  await assert.rejects(plan(api,4,0.5,true),/funds/)
+})
