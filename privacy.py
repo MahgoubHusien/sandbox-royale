@@ -11,7 +11,7 @@ def git(*args):
 
 def risks(text):
     rules = {
-        "credential": r"(?i)(?:github_pat_|gh[pousr]_|sk-|ngrok_|AKIA|ASIA)[A-Za-z0-9_-]{15,}|-----BEGIN [A-Z ]*PRIVATE[ ]KEY-----",
+        "credential": r"(?i)(?:csdk_|github_pat_|gh[pousr]_|sk-|ngrok_|AKIA|ASIA)[A-Za-z0-9_-]{15,}|-----BEGIN [A-Z ]*PRIVATE[ ]KEY-----",
         "literal secret": r"""(?i)(?:api[_-]?key|passw(?:or)?d|token|secret|authorization|authtoken)["']?\s*[:=]\s*["']?[a-z0-9_.+/=-]{8,}|bearer\s+[a-z0-9_.-]{10,}""",
         "private path": r"(?i)/(?:Users|home|workspace/scratch)/[^/\s]+/|[A-Z]:\\Users\\",
         "URL credentials": r"https?://[^\s/]+:[^\s/]+@|[?&](?:sig|X-Amz-Signature|access_token)=",
@@ -32,7 +32,7 @@ def commit_text(text):
 
 def main():
     if "--test" in sys.argv:
-        for fake in ["ghp_" + "x"*25, "a@"+"b.example", "token="+"x"*18, "/"+"home/person/file"]:
+        for fake in ["csdk_" + "x"*24, "ghp_" + "x"*25, "a@"+"b.example", "token="+"x"*18, "/"+"home/person/file"]:
             assert risks(fake)
         assert not risks("process.env.COMPUTE_API_KEY")
         service = "noreply@" + "github.com"
