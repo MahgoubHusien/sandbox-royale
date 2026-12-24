@@ -43,13 +43,8 @@ def command(generated):
     ]
 
 
-def run(state, generated):
-    source = Path("strategy.py").read_text()
-    store = Path("memory.json")
-    saved = json.loads(store.read_text())
-    if saved["id"] != state["self"]["id"] or saved["turn"] + 1 != state["turn"]:
-        raise ValueError("missing or stale memory")
-    payload = json.dumps([source, state, saved["memory"]]).encode()
+def evaluate(source, state, memory, generated):
+    payload = json.dumps([source, state, memory]).encode()
     with tempfile.TemporaryFile() as result:
         subprocess.run(command(generated), input=payload, stdout=result, stderr=subprocess.DEVNULL,
                        timeout=2, check=True, preexec_fn=limits, env={}, start_new_session=True)
@@ -59,13 +54,34 @@ def run(state, generated):
         raise ValueError("invalid decision")
     if len(json.dumps(memory, allow_nan=False)) > 2048:
         raise ValueError("private memory exceeds 2 KiB")
-    record = {"id": saved["id"], "turn": state["turn"], "memory": memory}
+    if len(json.dumps(action, allow_nan=False)) > 256:
+        raise ValueError("oversized action")
+    return action, memory
+
+
+def run(state, generated, recover=False):
+    store = Path("memory.json")
+    saved = json.loads(store.read_text())
+    if saved["id"] != state["self"]["id"] or saved["turn"] + 1 != state["turn"]:
+        raise ValueError("missing or stale memory")
+    # A confirmed child failure permits one fallback under exactly the same
+    # restrictions. Never reuse failed code or mix incompatible memory schemas.
+    recovered = saved.get("recovered", False)
+    source = Path("baseline.py" if recovered else "strategy.py").read_text()
+    try:
+        action, memory = evaluate(source, state, saved["memory"], generated)
+    except (subprocess.SubprocessError, ValueError, TypeError, RecursionError):
+        if not generated or not recover or recovered:
+            raise
+        action, memory = evaluate(Path("baseline.py").read_text(), state, {}, True)
+        recovered = True
+    record = {"id": saved["id"], "turn": state["turn"], "memory": memory, "recovered": recovered}
     Path("memory.next").write_text(json.dumps(record, allow_nan=False))
     os.replace("memory.next", store)
-    print(json.dumps({"id": saved["id"], "turn": state["turn"], "action": action}, allow_nan=False))
+    print(json.dumps({"id": saved["id"], "turn": state["turn"], "action": action, "recovered": recovered}, allow_nan=False))
 
 
 if __name__ == "__main__":
-    if sys.argv[1] not in ("trusted", "generated"):
+    if sys.argv[1] not in ("trusted", "generated", "battle"):
         raise ValueError("unknown mode")
-    run(json.load(sys.stdin), sys.argv[1] == "generated")
+    run(json.load(sys.stdin), sys.argv[1] != "trusted", sys.argv[1] == "battle")

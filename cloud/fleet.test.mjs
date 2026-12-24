@@ -139,3 +139,28 @@ test('a failed creation checkpoint still destroys the instances just created', a
   assert.equal(await driver.close(), false)
   assert.equal(live.size, 0)
 })
+
+test('advice arrives in parallel before the decision window and stays per fighter', async () => {
+  const calls = []
+  const { driver, live } = mock(4, { advise: async view => {
+    calls.push(view.self.id)
+    await sleep(2)
+    assert.equal(calls.length,4)
+    return view.self.id === 'S01' ? 'hunt' : 'loot'
+  } })
+  await driver.prepare(async () => 'fixture')
+  for (const box of live.values()) {
+    const run = box.runCommand
+    box.runCommand = command => {
+      const view = JSON.parse(Buffer.from(command.split('echo ')[1].split(' ')[0], 'base64'))
+      assert.equal(view.stance, view.turn < 9 ? 'balanced' : view.self.id === 'S01' ? 'hunt' : 'loot')
+      return run(command)
+    }
+  }
+  for (let turn = 1; turn <= 10; turn++) {
+    const result = await driver.decide(['S01','S02','S03','S04'].map(id => ({self:{id},turn})), turn)
+    assert.ok(Object.values(result).every(d => d.status === 'ok'))
+  }
+  assert.equal(calls.length,4)
+  assert.ok(await driver.close())
+})

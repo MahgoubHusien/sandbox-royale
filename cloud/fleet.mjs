@@ -61,9 +61,9 @@ export function roster(runId, count) {
 }
 
 // Use a fixed command. Only base64 of referee-owned observation data crosses the shell.
-function decideCommand(obs, generated) {
+function decideCommand(obs, generated, battle = false) {
   const input = Buffer.from(JSON.stringify(obs)).toString('base64')
-  const mode = generated ? 'generated' : 'trusted'
+  const mode = generated ? (battle ? 'battle' : 'generated') : 'trusted'
   return 'cd /tmp/royale && echo ' + input + ' | base64 -d | python3 -I -S runner.py ' + mode
 }
 
@@ -81,7 +81,7 @@ function parse(result, obs) {
   if (result.exitCode !== 0 || result.stdout.length > 1024) throw Error('Remote command failed')
   const value = JSON.parse(result.stdout)
   if (value.id !== obs.self.id || value.turn !== obs.turn || !value.action) throw Error('Invalid envelope')
-  return value.action
+  return value
 }
 
 export async function cleanup(api, worker, attempts = 4) {
@@ -115,12 +115,14 @@ export async function cleanup(api, worker, attempts = 4) {
   throw Error('Terminal status unconfirmed')
 }
 
-export function fleet({ api, workers, checkpoint, ceiling, signal, turnMs = 6000 }) {
+export function fleet({ api, workers, checkpoint, ceiling, signal, advise, turnMs = 6000 }) {
   const started = performance.now()
   const elapsed = () => Math.round(performance.now() - started)
   const boxes = new Map()
   const lifecycle = []
   const execution = []
+  const recoveries = []
+  const stances = new Map()
   const blocked = new Set()
   let turn = 0
   let persistenceFailed = false
@@ -161,6 +163,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, turnMs = 6000
       }
       boxes.set(id, box)
       await box.filesystem.writeFile('/tmp/royale/runner.py', runner)
+      await box.filesystem.writeFile('/tmp/royale/baseline.py', baseline)
       await install(box, id, baseline)
       const obs = fixture(id)
       parse(await box.runCommand(decideCommand(obs, generated), { timeout: 5000 }), obs)
@@ -172,7 +175,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, turnMs = 6000
       checkTime()
       const { id, provider } = worker
       const box = boxes.get(id)
-      const source = generated ? await generate() : baseline
+      const source = generated ? await generate(id) : baseline
       const digest = createHash('sha256').update(source).digest('hex')
       const kind = generated ? 'generated' : 'trusted'
       await install(box, id, source)
@@ -189,6 +192,14 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, turnMs = 6000
     checkTime()
     if (next !== turn + 1) throw Error('Out-of-order round')
     turn = next
+    // Wait for all advice before starting the shared decision deadline.
+    if (advise && next >= 9 && next % 8 === 1) {
+      await Promise.all(observations.map(async obs => {
+        const id = obs.self.id
+        if (!blocked.has(id)) stances.set(id, await advise(obs))
+      }))
+      checkTime()
+    }
     const start = performance.now()
     const ms = () => Math.ceil(performance.now() - start)
     const results = await Promise.all(observations.map(async obs => {
@@ -197,10 +208,13 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, turnMs = 6000
       if (blocked.has(id)) return wait('retired')
       try {
         const generated = execution.find(entry => entry.id === id).kind === 'generated'
-        const result = await deadline(boxes.get(id).runCommand(decideCommand(obs, generated),
+        const view = advise ? { ...obs, stance: stances.get(id) ?? 'balanced' } : obs
+        const result = await deadline(boxes.get(id).runCommand(decideCommand(view, generated, true),
           { timeout: 5000 }), Math.max(1, turnMs - ms()))
         if (ms() > turnMs) throw Error('Late response')
-        return [id, { action: parse(result, obs), status: 'ok', ms: ms() }]
+        const { action, recovered } = parse(result, obs)
+        if (recovered && !recoveries.some(r => r.id === id)) recoveries.push({ id, turn })
+        return [id, { action, status: 'ok', ms: ms() }]
       } catch {
         // A timed out command may still be running. Never submit work to this sandbox again.
         blocked.add(id)
@@ -228,5 +242,5 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, turnMs = 6000
     await batches(workers, worker => retire(worker.id))
     return !persistenceFailed && workers.every(w => w.state === 'destroyed' || w.state === 'new')
   }
-  return { prepare, decide, retire, close, lifecycle, execution }
+  return { prepare, decide, retire, close, lifecycle, execution, recoveries }
 }

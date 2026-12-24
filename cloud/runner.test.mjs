@@ -37,3 +37,32 @@ test('oversized memory cannot replace the last valid checkpoint', t => {
   assert.match(result.stderr, /private memory exceeds/)
   assert.equal(readFileSync(join(cwd, 'memory.json'), 'utf8'), initial)
 })
+
+test('confirmed failure switches once to an equally restricted baseline', () => {
+  // Stub the child boundary. No strategy is executed.
+  const script = `
+import json, pathlib, runner, subprocess
+path = pathlib.Path
+path("strategy.py").write_text("candidate")
+path("baseline.py").write_text("baseline")
+path("memory.json").write_text(json.dumps(dict(id="A",turn=0,memory={"old":1})))
+calls = []
+def child(source, state, memory, generated):
+    assert generated
+    calls.append(source)
+    if source == "candidate": raise subprocess.CalledProcessError(1, "child")
+    assert "old" not in memory
+    return {"type":"wait"}, {"new":1}
+runner.evaluate = child
+for turn in [1,2]:
+    runner.run(dict(turn=turn,self={"id":"A"}),True,True)
+assert calls == ["candidate","baseline","baseline"]
+assert json.loads(path("memory.json").read_text())["recovered"]
+`
+  const cwd = mkdtempSync(join(tmpdir(), 'supervisor-'))
+  try {
+    copyFileSync(new URL('./runner.py',import.meta.url),join(cwd,'runner.py'))
+    const result = spawnSync('python3',['-S','-c',script],{cwd,encoding:'utf8'})
+    assert.equal(result.status,0,result.stderr)
+  } finally { rmSync(cwd,{recursive:true,force:true}) }
+})
