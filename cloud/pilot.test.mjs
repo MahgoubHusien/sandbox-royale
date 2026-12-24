@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { checkPilotQuote, pilotPlan, pilotTransport } from './pilot.mjs'
+
+test('pilot rejects unknown and excessive holds before provisioning', () => {
+  const plan = pilotPlan(true)
+  assert.equal(pilotPlan(false).calls, 0)
+  assert.ok(plan.modelEstimate < 0.30)
+  const quote = {
+    ttlMs: 900000, worstComputeUsd: 0.5,
+    placements: ['e2b','modal'].map(provider => ({provider,quantity:2,holdEachUsd:0.12}))
+  }
+  checkPilotQuote(quote, plan)
+  for (const bad of [null, undefined, -1, 1, Infinity]) {
+    quote.placements[0].holdEachUsd = bad
+    assert.throws(() => checkPilotQuote(quote,plan))
+  }
+})
+
+test('pilot allows only bounded direct requests and never refunds a lost response', async () => {
+  let calls = 0
+  const send = pilotTransport(async () => { calls++; throw Error('lost') })
+  const url = 'https://api.openai.com/v1/chat/completions'
+  const options = (limit, extra = {}) => ({ redirect:'error', body:JSON.stringify({
+    model:pilotPlan(true).model, max_completion_tokens:limit,...extra
+  }) })
+  await assert.rejects(send(url,options(64,{messages:'x'.repeat(8192)})),/Invalid/)
+  await assert.rejects(send(url,options(64,{model:'other'})),/Invalid/)
+  await assert.rejects(send('https://example.com',options(64)),/Invalid/)
+  for (const [cap,n] of [[2048,4],[64,28]]) {
+    for (let i=0;i<n;i++) await assert.rejects(send(url,options(cap)),/lost/)
+    await assert.rejects(send(url,options(cap)),/exhausted/)
+  }
+  assert.equal(calls,32)
+})
+
+import { spawnSync } from 'node:child_process'
+
+test('pilot requires separate approval and does not read secrets from a pipe', () => {
+  const run = (...args) => spawnSync('python3',['scripts/pilot.py',...args], {
+    env:{PATH:process.env.PATH},input:'unused',encoding:'utf8'
+  })
+  assert.match(run('plan').stderr,/Missing COMPUTE_API_KEY/)
+  for (const stage of ['trusted','hybrid']) {
+    assert.notEqual(run(stage, '--a').status, 0)
+    assert.match(run(stage, '--a').stderr, /unrecognized arguments/)
+    assert.match(run(stage).stderr,/requires --approve-cost/)
+    assert.match(run(stage,'--approve-cost').stderr,/Missing COMPUTE_API_KEY/)
+  }
+})
+
+test('pilot blocks platform overrides before cleanup reads any state', () => {
+  const result = spawnSync(process.execPath, ['cloud/cli.mjs','cleanup','--pilot'], {
+    encoding:'utf8', env:{ COMPUTE_API_KEY:'test', COMPUTE_PLATFORM_URL:'https://example.com' }
+  })
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/default ComputeSDK platform/)
+})
+
+test('preview includes hybrid estimates but passes only the compute credential', () => {
+  const script = `
+import os,sys,runpy,subprocess
+def inspect(command,cwd,env):
+    assert command[2] == 'plan' and '--hybrid' in command
+    assert '--approve-compute' not in command and '--approve-model' not in command
+    assert set(env) == {'PATH','COMPUTE_API_KEY'}
+    return 0
+subprocess.call = inspect
+sys.argv = ['scripts/pilot.py','plan']
+runpy.run_path(sys.argv[0],run_name='__main__')
+`
+  const result = spawnSync('python3',['-c',script],{ encoding:'utf8',
+    env:{PATH:process.env.PATH, COMPUTE_API_KEY:'demo',OPENAI_API_KEY:'demo'} })
+  assert.equal(result.status,0,result.stderr)
+})

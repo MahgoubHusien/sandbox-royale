@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { play, verify } from '../engine/index.mjs'
 import { cleanup, fleet, plan, roster } from './fleet.mjs'
 import { assess } from './evidence.mjs'
+import { checkPilotQuote, pilotPlan, pilotTransport } from './pilot.mjs'
 import { broker, modelConfig } from './generate.mjs'
 
 function save(path, value) {
@@ -42,7 +43,7 @@ async function main() {
   const [command, ...args] = process.argv.slice(2)
   const { values: opts } = parseArgs({ args, options: {
     count: string, seed: string, 'hourly-cap': string, 'run-id': string,
-    hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
+    pilot: boolean, hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
   } })
   if (command === 'assess') {
     const id = opts['run-id']
@@ -55,6 +56,9 @@ async function main() {
   }
   if (opts.hybrid) opts.generated = true
   if (!process.env.COMPUTE_API_KEY) return fail('Set COMPUTE_API_KEY in the operator environment')
+  if (opts.pilot && (process.env.COMPUTE_PLATFORM_URL || process.env.BENCHMARKS_PLATFORM_URL)) {
+    return fail('Pilot requires the default ComputeSDK platform')
+  }
   if (command === 'cleanup') return recover(opts['run-id'])
   const count = Number(opts.count ?? 4)
   const seed = Number(opts.seed ?? 1)
@@ -64,15 +68,26 @@ async function main() {
       (ceiling !== undefined && (!Number.isFinite(ceiling) || ceiling <= 0))) {
     return fail('Check command, count, seed or hourly cap in cloud/README.md')
   }
-  const model = process.env.ROYALE_MODEL
+  const pilot = opts.pilot ? pilotPlan(opts.hybrid) : null
+  if (pilot && (count !== pilot.count || ceiling !== pilot.hourlyCap || (opts.generated && !opts.hybrid))) {
+    return fail('Invalid pilot configuration')
+  }
+  const model = pilot?.model ?? process.env.ROYALE_MODEL
   if (command === 'run' && (!opts['approve-compute'] || !ceiling ||
       (opts.generated && !opts['approve-model']))) return fail('Missing approval or hourly cap')
   const runId = randomUUID()
   const workers = roster(runId, count)
+  const config = pilot
+    ? { model, key: process.env.OPENAI_API_KEY, gateway: 'openai', request: pilotTransport() }
+    : undefined
   const inference = command === 'run' && opts.generated
-    ? broker({ ...modelConfig(process.env), ids: workers.map(w => w.id), hybrid: opts.hybrid })
+    ? broker({ ...(config ?? modelConfig(process.env)), ids: workers.map(w => w.id), hybrid: opts.hybrid })
     : undefined
   const quote = await plan(api, count, ceiling)
+  if (pilot) {
+    console.log(pilot)
+    checkPilotQuote(quote, pilot)
+  }
   const maxModelRequests = opts.hybrid ? count * 8 : opts.generated ? count : 0
   console.log(quote)
   console.log({ count, seed, maxModelRequests, maxTurns: 64 })

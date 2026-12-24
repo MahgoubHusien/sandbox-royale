@@ -1,0 +1,50 @@
+"""Launch one four-worker experiment from an interactive, trusted checkout."""
+import argparse
+import getpass
+import os
+from pathlib import Path
+import subprocess
+import sys
+import warnings
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def credential(name):
+    value = os.environ.get(name)
+    if not value:
+        if not sys.stdin.isatty():
+            sys.exit(f"Missing {name}. Use a secret manager or interactive terminal.")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            value = getpass.getpass(f"{name} (hidden): ")
+    if not value or any(ch.isspace() for ch in value):
+        sys.exit(f"Invalid {name}")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("stage", choices=["plan", "trusted", "hybrid"])
+    parser.add_argument("--approve-cost", action="store_true")
+    args = parser.parse_args()
+    if args.stage != "plan" and not args.approve_cost:
+        parser.error("paid stage requires --approve-cost")
+
+    # No inherited platform overrides, Node preload scripts or unrelated keys.
+    env = {"PATH": os.environ["PATH"]}
+    env["COMPUTE_API_KEY"] = credential("COMPUTE_API_KEY")
+    mode = "plan" if args.stage == "plan" else "run"
+    command = ["node", "cloud/cli.mjs", mode, "--pilot", "--hourly-cap", "0.5", "--seed", "317"]
+    if args.stage == "plan":
+        command.append("--hybrid")
+    if args.stage == "hybrid":
+        env["OPENAI_API_KEY"] = credential("OPENAI_API_KEY")
+        command.extend(["--hybrid", "--approve-model"])
+    if args.approve_cost:
+        command.append("--approve-compute")
+    return subprocess.call(command, cwd=ROOT, env=env)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

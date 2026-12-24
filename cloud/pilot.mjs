@@ -1,0 +1,50 @@
+// Fixed, single-match pilot. All prices are planning assumptions, never invoices.
+const model = 'gpt-5.4-mini'
+const count = 4
+const hourlyCap = 0.5
+const modelAllowance = 0.30
+const inputBytes = 8192
+const overheadTokens = 256
+
+export function pilotPlan(hybrid) {
+  const calls = hybrid ? 8 * count : 0
+  const input = calls * (inputBytes + overheadTokens)
+  const output = hybrid ? count * (2048 + 7 * 64) : 0
+  const modelEstimate = (input * 0.75 + output * 4.50) / 1e6
+  if (modelEstimate > modelAllowance) throw Error('Pilot inference exceeds allowance')
+  return { count, model, hourlyCap, calls, modelEstimate, modelAllowance, computeAllowance: 0.50 }
+}
+
+export function checkPilotQuote(quote, plan) {
+  if (quote.ttlMs !== 900000 || !Number.isFinite(quote.worstComputeUsd) ||
+      quote.worstComputeUsd > plan.computeAllowance || quote.placements.length !== 2) {
+    throw Error('Unexpected compute quote')
+  }
+  let holds = 0
+  for (const placement of quote.placements) {
+    const hold = placement.holdEachUsd
+    if (!Number.isFinite(hold) || hold < 0 || placement.quantity !== count / 2) {
+      throw Error('Missing or invalid credit hold')
+    }
+    holds += hold * placement.quantity
+  }
+  if (holds > plan.computeAllowance) throw Error('Credit hold exceeds allowance')
+}
+
+// Charge a slot before dispatch. An ambiguous timeout can still be billable.
+export function pilotTransport(send = fetch) {
+  let generations = 0
+  let advice = 0
+  return async (url, options) => {
+    const payload = JSON.parse(options.body)
+    if (url !== 'https://api.openai.com/v1/chat/completions' || options.redirect !== 'error' ||
+        payload.model !== model || Buffer.byteLength(options.body) > inputBytes) {
+      throw Error('Invalid pilot request')
+    }
+    const cap = payload.max_completion_tokens
+    if (cap === 2048 && generations < count) generations++
+    else if (cap === 64 && advice < count * 7) advice++
+    else throw Error('Pilot request budget exhausted')
+    return send(url,options)
+  }
+}
