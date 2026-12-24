@@ -1,0 +1,51 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {setTimeout as sleep} from 'node:timers/promises'
+import {run,validate,host} from './probe.mjs'
+test('platform needs a real provider',()=>{
+  assert.equal(host({provider:'platform'}),undefined)
+  assert.equal(host({provider:'platform',metadata:{provider:'modal'}}),'modal')
+})
+test('reject stale or cross-worker output and unexpected errors',()=>{
+  for(const [owner,count] of [['A',4],['D',5]]){
+    assert.throws(()=>validate({alias:'A'},5,{exitCode:0,stdout:JSON.stringify({owner,count})}))
+  }
+  assert.throws(()=>validate({alias:'D'},50,{exitCode:42,stderr:'wrong fault'}))
+})
+for(const fault of ['wrong host','partial create','normal','delete failed']){
+  test('fake transport / '+fault,async t=>{
+    const root=mkdtempSync(tmpdir()+'/test-')
+    t.after(()=>rmSync(root,{recursive:true,force:true}))
+    const live=new Set()
+    let calls=0
+    const client={
+      async create(o){
+        const id=o.label.at(-1)
+        if(fault==='partial create' && id==='A')throw Error('unknown')
+        if(id==='D')await sleep(15)
+        live.add(id)
+        return {instanceId:id,
+          async getInfo(){return {status:'running',provider:'platform',timeout:o.timeout,
+            metadata:{provider:fault==='wrong host'?'other':o.only[0]}}},
+          async runCommand(command){
+            calls++
+            const [,owner,n]=command.match(/python3 - ([A-D]) (\d+)/)
+            assert.equal(owner,id)
+            if(owner==='D' && n==='50')return {exitCode:42,stderr:'EXPECTED_FAULT'}
+            return {exitCode:0,stdout:JSON.stringify({owner,count:Number(n)})}
+          }}
+      },
+      async destroy(id){
+        if(fault==='delete failed' && id==='B')throw Error('unconfirmed')
+        live.delete(id)
+      },
+      async list(){return [...live].map(instanceId=>({instanceId}))}
+    }
+    if(fault==='normal')await run(true,client,root)
+    else await assert.rejects(run(true,client,root),fault==='wrong host'?/placement/:/cleanup/)
+    assert.equal(calls,['normal','delete failed'].includes(fault)?350:0)
+    assert.equal(live.size,fault==='delete failed'?1:0)
+  })
+}
