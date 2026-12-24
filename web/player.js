@@ -73,6 +73,8 @@ function inspect(frame, id) {
       : replay.mode === 'mock'
         ? 'Simulated transport.'
         : 'Recorded metadata · unverified origin\n' +
+          (Array.isArray(replay.recoveries) && replay.recoveries.some(r => r?.id === id && r.turn <= frame.turn)
+            ? 'Fallback strategy active\n' : '') +
           rows.map((e) => e.provider + ' · ' + e.type + ' · ' + e.ms + ' ms').join('\n')
   )
 }
@@ -140,9 +142,18 @@ function draw() {
   text('news', death && turn !== end ? eventText(death) : '')
 
   if (turn === end) {
-    $('#result strong').textContent = replay.winner ? name(replay.winner) + ' wins' : 'Draw'
+    const outcome = replay.winner ? name(replay.winner) + ' wins' : 'Draw'
+    const cloud = replay.mode === 'cloud'
+    const degraded = cloud && (
+      replay.cleanupConfirmed !== true ||
+      !Array.isArray(replay.recoveries) || replay.recoveries.length ||
+      !Array.isArray(replay.inference) || replay.inference.some(record => record?.status !== 'ok') ||
+      replay.lifecycle.filter(event => event.type === 'destroyed').length !== replay.roster.length ||
+      replay.frames.some(frame => Object.values(frame.decisions).some(d => d.status !== 'ok' || d.ms > 6000))
+    )
+    $('#result strong').textContent = degraded ? 'No official result' : outcome
     $('#result span').textContent =
-      replay.roster.length + ' robots  /  ' + turn + ' turns  /  ' + replay.mode
+      replay.roster.length + ' robots  /  ' + turn + ' turns  /  ' + (cloud ? 'unverified cloud log' : replay.mode)
   }
   if (!$('aside').hidden) inspect(frame, actor)
 }
