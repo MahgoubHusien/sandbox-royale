@@ -53,7 +53,7 @@ try {
   await page.locator('#fleet').waitFor({ state: 'visible', timeout: 5000 })
   await page.evaluate((n) => window.renderTurn(n), turn)
   assert.match(await label('fleet'), /unverified origin/)
-  assert.match(await label('result'), /No official result/)
+  assert.match(await label('result'), /NO OFFICIAL RESULT/)
   assert.match(await label('totals'), /0 destroyed · 1 unresolved · 3 unknown/)
   await page.evaluate(() => window.renderTurn(0))
   assert.match(await label('totals'), /1 ready · 0 destroyed · 3 unknown/)
