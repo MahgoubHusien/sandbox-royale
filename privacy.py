@@ -22,11 +22,24 @@ def risks(text):
     return [name for name, pattern in rules.items() if re.search(pattern, text)]
 
 
+def commit_text(text):
+    # GitHub creates a temporary merge commit for pull request checks.
+    headers, separator, message = text.partition("\n\n")
+    headers = re.sub(r"(?m)^((?:author|committer) [^\n<>]+ )<noreply@github\.com>(?= [0-9]+ [+-][0-9]{4}$)",
+                     r"\1<github-service>", headers)
+    return headers + separator + message
+
+
 def main():
     if "--test" in sys.argv:
         for fake in ["ghp_" + "x"*25, "a@"+"b.example", "token="+"x"*18, "/"+"home/person/file"]:
             assert risks(fake)
         assert not risks("process.env.COMPUTE_API_KEY")
+        service = "noreply@" + "github.com"
+        header = f"committer GitHub <{service}> 123 +0000"
+        assert not risks(commit_text(header))
+        assert risks(commit_text(header + "\n\n" + service))
+        assert risks(commit_text(header.replace("noreply", "person")))
         return
     found = set()
     seen = set()
@@ -57,7 +70,7 @@ def main():
 
     commits = git("rev-list","--all").decode().splitlines()
     for oid in commits:
-        check(oid, git("cat-file","commit",oid).decode(errors="replace"))
+        check(oid, commit_text(git("cat-file","commit",oid).decode(errors="replace")))
         blobs(git("ls-tree","-rz",oid))
     blobs(git("ls-files","--stage","-z"))
     print(len(commits), "commits,", len(seen), "unique file versions,", len(found), "flags")
