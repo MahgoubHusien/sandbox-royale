@@ -14,7 +14,12 @@
   "author": "",
   "type": "module",
   "dependencies": {
-    "computesdk": "4.2.0"
+    "computesdk": "4.2.0",
+    "three": "0.180.0"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1"
+  }
 }
