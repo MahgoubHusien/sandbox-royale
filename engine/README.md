@@ -26,3 +26,16 @@ node engine/cli.mjs verify runs/demo.json
 Use counts of 4, 8, 16 or 32 and a seed from 1 to 4294967295. The default demo shows Viper winning in 42 turns with scripted local opponents. There are no cloud requests. A local decision uses zero as the placeholder for remote latency.
 
 Verification reconstructs every frame from the seeded board and checks the winner. For local runs it also regenerates the scripted decisions. For external runs it uses the recorded actions. A pass shows that the game is consistent with those actions. It cannot establish what ran remotely, who created the file, whether a lifecycle event happened or whether a measurement is accurate.
+
+## Local results
+
+Run `node engine/sweep.mjs` to simulate seeds 1–50 at each size. All 200 local recordings passed verification after JSON serialization. Each match included combat.
+
+| Fighters | Mean turns | Mean turn of first hit | Mean hits | Draws per 50 |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 21.66 | 6.38 | 18.40 | 12 |
+| 8 | 29.56 | 4.14 | 40.60 | 7 |
+| 16 | 39.28 | 2.66 | 86.62 | 9 |
+| 32 | 45.62 | 2.00 | 176.30 | 5 |
+
+Simultaneous lethal hits can produce draws, especially with four fighters. Keep those outcomes visible. These figures describe scripted behavior only. They provide no evidence about provider capacity, speed, or model quality.
