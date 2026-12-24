@@ -25,3 +25,28 @@ test('cloud CLI refuses unapproved compute and model calls before planning', () 
     assert.match(command.stderr, /Missing approval/)
   }
 })
+
+import { broker } from './generate.mjs'
+
+test('inference slots are consumed before dispatch, even on failure', async () => {
+  let calls = 0
+  const b = broker({ model: 'fixture', key: 'test', ids: ['S01'], hybrid: true,
+    request: async () => { calls++; throw Error('provider failure') } })
+  await assert.rejects(b.strategy('S01'))
+  await assert.rejects(b.strategy('S01'), /slot/)
+  await assert.rejects(b.strategy('S02'), /slot/)
+  assert.equal(calls, 1)
+})
+
+test('fixed advice windows retain only each fighter’s last valid stance', async () => {
+  const answers = ['def decide(state,memory): pass','def decide(state,memory): pass','hunt','loot','bad']
+  const b = broker({ model: 'fixture', key: 'test', ids: ['a','b'], hybrid: true,
+    request: async () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: answers.shift() } }] }) })
+  await Promise.all(['a','b'].map(b.strategy))
+  const ask = (id, turn) => b.advise({ self: { id }, turn })
+  assert.deepEqual(await Promise.all([ask('a',9),ask('b',9)]), ['hunt','loot'])
+  assert.equal(await ask('a',17), 'hunt')
+  for (const turn of [1,9,17,18,65]) await assert.rejects(ask('a',turn), /slot/)
+  assert.equal(b.records.length, 5)
+  assert.equal(b.records.at(-1).status,'fallback')
+})

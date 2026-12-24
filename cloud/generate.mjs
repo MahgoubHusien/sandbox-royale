@@ -2,6 +2,7 @@
 const instructions = `Return only Python 3 source defining decide(state, memory). No Markdown or imports.
 You are playing a battle royale. Survive as the last robot. Be creative. Choose your own tactics.
 Use only deterministic arithmetic, builtins and lists/dicts. No I/O, clocks, network, random or external packages.
+Evaluate multiple possible moves each turn. Track sightings in memory. Use state.get("stance", "balanced") to adapt tactics: hunt, loot, retreat or balanced.
 You may mutate memory, a JSON dictionary under 2 KB retained privately between turns.
 state has turn (1..64), size, self, visible (list of other robots), loot (list), zone.
 Robots have id (string), x, y, hp (max 100), armor (0..40), weapon (bool), medkits (0 or 1).
@@ -34,4 +35,61 @@ export function generator(model, key, request = fetch) {
     }
     return source
   }
+}
+
+// The broker never accepts a prompt, URL or memory blob from a sandbox.
+export function broker({ model, key, ids, hybrid, request = fetch }) {
+  const generate = generator(model, key, request)
+  const slots = new Map(ids.map(id => [id, new Set()]))
+  const records = []
+  const plans = new Map()
+
+  function reserve(id, turn) {
+    const used = slots.get(id)
+    if (!used || used.has(turn) || !Number.isInteger(turn) || turn < 0 ||
+        turn > 64 || (turn && (!hybrid || !used.has(0) || turn < 9 || turn % 8 !== 1))) {
+      throw Error('Invalid inference slot')
+    }
+    used.add(turn)
+    const record = { id, turn, type: turn ? 'advice' : 'generation', status: 'fallback' }
+    records.push(record)
+    return record
+  }
+
+  async function strategy(id) {
+    const record = reserve(id, 0)
+    const source = await generate()
+    record.status = 'ok'
+    return source
+  }
+
+  async function advise(view) {
+    const { self, turn } = view
+    const record = reserve(self.id, turn)
+    const previous = plans.get(self.id) ?? 'balanced'
+    try {
+      const result = await request('https://api.openai.com/v1/chat/completions', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+        body: JSON.stringify({
+          model, store: false, max_completion_tokens: 64,
+          messages: [
+            { role: 'system', content: 'Choose a battle royale stance for the next eight turns. Survive the shrinking zone. Reply with one word: hunt, loot, retreat or balanced.' },
+            { role: 'user', content: JSON.stringify({ previous, view }) }
+          ]
+        })
+      })
+      if (!result.ok) throw Error()
+      const choice = (await result.json()).choices?.[0]
+      const plan = choice?.message?.content.trim()
+      if (choice?.finish_reason !== 'stop' || !['hunt','loot','retreat','balanced'].includes(plan)) throw Error()
+      plans.set(self.id, plan)
+      record.status = 'ok'
+      return plan
+    } catch {
+      return previous
+    }
+  }
+
+  return { strategy, advise: hybrid ? advise : undefined, records }
 }
