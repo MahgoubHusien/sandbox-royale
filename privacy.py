@@ -1,5 +1,5 @@
 """Offline checks on staged content and all reachable Git history. Never echo matches."""
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -57,7 +57,7 @@ def main():
             path = path.decode(errors="replace")
             check(oid, path)
             parts = PurePosixPath(path.lower()).parts
-            if set(parts) & {"runs","snapshots","secrets","replays","private.json",".npmrc",".netrc"} or parts[-1].startswith(".env") or path.endswith((".key",".pem",".har",".p12",".log",".sqlite")):
+            if set(parts) & {"runs","snapshots","secrets","replays","private.json",".npmrc",".netrc"} or parts[-1].startswith(".env") or path.lower().endswith((".key",".pem",".har",".p12",".pfx",".log",".sqlite",".bundle")):
                 found.add((oid[:10], "sensitive filename"))
             if oid in seen:
                 continue
@@ -68,11 +68,42 @@ def main():
             else:
                 check(oid, data.decode(errors="replace"))
 
-    commits = git("rev-list","--all").decode().splitlines()
+    args = sys.argv[1:]
+    roots = []
+    if args == ["--staged"]:
+        for identity in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+            check(identity, git("var", identity).decode(errors="replace"))
+    elif args[:1] == ["--message"]:
+        check("message", Path(args[1]).read_text(errors="replace"))
+    elif args == ["--push"]:
+        if git("rev-parse", "--is-shallow-repository").strip() == b"true":
+            sys.exit("Full history required for outgoing privacy checks.")
+        # Read the actual proposed objects, including detached commits and tags.
+        for line in sys.stdin.buffer:
+            _, raw, destination, _ = line.split()
+            if not raw.strip(b"0"):
+                continue
+            if not re.fullmatch(rb"[0-9a-f]{40,64}", raw):
+                sys.exit("Invalid object ID")
+            oid = raw.decode()
+            check(oid, destination.decode(errors="replace"))
+            while git("cat-file", "-t", oid).strip() == b"tag":
+                tag = git("cat-file", "tag", oid).decode(errors="replace")
+                check(oid, tag)
+                oid = tag.splitlines()[0].split()[1]
+            if git("cat-file", "-t", oid).strip() != b"commit":
+                sys.exit("Cannot scan a non-commit push")
+            roots.append(oid)
+    elif not args:
+        roots = ["--all", "HEAD"]
+    else:
+        sys.exit("Unknown privacy check")
+    commits = git("rev-list", *roots).decode().splitlines() if roots else []
     for oid in commits:
         check(oid, commit_text(git("cat-file","commit",oid).decode(errors="replace")))
         blobs(git("ls-tree","-rz",oid))
-    blobs(git("ls-files","--stage","-z"))
+    if not args or args == ["--staged"]:
+        blobs(git("ls-files","--stage","-z"))
     print(len(commits), "commits,", len(seen), "unique file versions,", len(found), "flags")
     for oid, reason in sorted(found):
         print(oid, reason)
