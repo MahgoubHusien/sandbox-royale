@@ -1,0 +1,99 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { play } from '../engine/index.mjs'
+import { baseline, roster } from './fleet.mjs'
+import { assess } from './evidence.mjs'
+
+const digest = value => createHash('sha256').update(value).digest('hex')
+
+function bind({ replay, workers }) {
+  for (const worker of workers) worker.replayDigest = digest(JSON.stringify(replay))
+  return assess(replay, workers)
+}
+
+// Synthetic controller records deliberately mimic a cloud file. They cannot prove provenance.
+async function fixture(hybrid = false) {
+  const workers = roster('private-run', 4)
+  const inference = []
+  const lifecycle = []
+  const execution = []
+  const record = ({ id, provider }, turn, type) =>
+    lifecycle.push({ id, provider, turn, type, ms: 100 * lifecycle.length })
+  for (const worker of workers) {
+    const { id, provider } = worker
+    worker.handle = 'private-handle-' + id
+    worker.state = 'ready'
+    record(worker, 0, 'ready')
+    execution.push({ id, provider, digest: digest(hybrid ? id : baseline), kind: hybrid ? 'generated' : 'trusted' })
+    if (hybrid) inference.push({ id, turn: 0, type: 'generation', status: 'ok' })
+  }
+  const driver = {
+    decide(views, turn) {
+      return Object.fromEntries(views.map(({ self: { id } }) => {
+        if (hybrid && turn > 1 && turn % 8 === 1) inference.push({ id, turn, type: 'advice', status: 'ok' })
+        return [id, { status: 'ok', action: { type: 'wait' }, ms: 1 }]
+      }))
+    },
+    retire(id, turn) {
+      const worker = workers.find(w => w.id === id)
+      record(worker, turn, 'destroying')
+      record(worker, turn, 'destroyed')
+      worker.state = 'destroyed'
+    }
+  }
+  const replay = await play({ mode: 'cloud', count: 4, driver })
+  for (const worker of workers) {
+    if (worker.state === 'ready') driver.retire(worker.id, replay.frames.length - 1)
+  }
+  if (hybrid) replay.model = 'fixture'
+  Object.assign(replay, { lifecycle, execution, hybrid, inference, recoveries: [] })
+  return { replay, workers }
+}
+
+test('report exposes aggregate consistency checks only', async () => {
+  for (const hybrid of [false, true]) {
+    const data = await fixture(hybrid)
+    const report = bind(data)
+    assert.deepEqual(report.issues, [])
+    assert.equal(report.passed, true)
+    assert.deepEqual(report.metrics.placements, { e2b: 2, modal: 2 })
+    assert.equal(report.metrics.destroyed, 4)
+    assert.equal(report.metrics.distinctStrategies, hybrid ? 4 : 1)
+    assert.equal(report.metrics.modelRequests, data.replay.inference.length)
+    assert.ok(!JSON.stringify(report).includes('private'))
+    data.replay.frames[1].decisions.S01.ms++
+    assert.equal(assess(data.replay, data.workers).passed, false)
+  }
+})
+
+test('reject inconsistent or degraded records even with matching file digests', async () => {
+  const original = await fixture(true)
+  const mutations = [
+    ({ replay }) => { replay.mode = 'mock' },
+    ({ replay }) => { replay.frames[1].bots[0].hp-- },
+    ({ replay }) => { replay.frames[1].decisions.S01.ms = 6001 },
+    ({ replay }) => { replay.frames[1].decisions.S01.status = 'timeout' },
+    ({ workers }) => { workers[0].handle = workers[1].handle },
+    ({ workers }) => { workers[0].label = 'private-other-run' },
+    ({ workers }) => { workers[0].state = 'unresolved' },
+    ({ replay }) => { replay.execution[0].provider = 'modal' },
+    ({ replay }) => { replay.execution[1] = replay.execution[0] },
+    ({ replay }) => { replay.execution[0].digest = 'private-whatever' },
+    ({ replay }) => { replay.lifecycle.pop() },
+    ({ replay }) => { replay.lifecycle.at(-1).turn = 0 },
+    ({ replay }) => { replay.lifecycle.at(-1).ms = 0 },
+    ({ replay }) => { replay.inference[0] = replay.inference[1] },
+    ({ replay }) => { replay.inference.at(-1).status = 'fallback' },
+    ({ replay }) => { replay.inference.pop() },
+    ({ replay }) => { replay.recoveries.push({ id: 'S01', turn: 1 }) }
+  ]
+  for (const mutate of mutations) {
+    const data = structuredClone(original)
+    mutate(data)
+    const report = bind(data)
+    assert.equal(report.passed, false, String(mutate))
+    assert.ok(!JSON.stringify(report).includes('private'))
+  }
+  assert.equal(assess(null, null).passed, false)
+})
