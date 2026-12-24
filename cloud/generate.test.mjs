@@ -50,3 +50,21 @@ test('fixed advice windows retain only each fighter’s last valid stance', asyn
   assert.equal(b.records.length, 5)
   assert.equal(b.records.at(-1).status,'fallback')
 })
+
+import { modelConfig } from './generate.mjs'
+
+test('ngrok routes both requests to the fixed gateway with its own credential', async () => {
+  const env = { ROYALE_GATEWAY: 'ngrok', ROYALE_MODEL: 'example', OPENAI_API_KEY: 'other' }
+  assert.throws(() => modelConfig(env), /Missing/)
+  assert.throws(() => modelConfig({ ...env, ROYALE_GATEWAY: 'arbitrary' }), /Unknown/)
+  const routes = []
+  const b = broker({ ...modelConfig({ ...env, NGROK_AI_KEY: 'demo' }), ids: ['a'], hybrid: true,
+    request: async (url, opts) => {
+      routes.push([url, opts.headers.Authorization, opts.redirect])
+      const content = routes.length === 1 ? 'def decide(state,memory): pass' : 'hunt'
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] })
+    } })
+  await b.strategy('a')
+  assert.equal(await b.advise({ self: { id: 'a' }, turn: 9 }), 'hunt')
+  assert.deepEqual(routes, Array(2).fill(['https://gateway.ngrok.ai/v1/chat/completions','Bearer demo','error']))
+})

@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { play, verify } from '../engine/index.mjs'
 import { cleanup, fleet, plan, roster } from './fleet.mjs'
 import { assess } from './evidence.mjs'
-import { broker } from './generate.mjs'
+import { broker, modelConfig } from './generate.mjs'
 
 function save(path, value) {
   const tmp = path + '.tmp'
@@ -70,7 +70,7 @@ async function main() {
   const runId = randomUUID()
   const workers = roster(runId, count)
   const inference = command === 'run' && opts.generated
-    ? broker({ model, key: process.env.OPENAI_API_KEY, ids: workers.map(w => w.id), hybrid: opts.hybrid })
+    ? broker({ ...modelConfig(process.env), ids: workers.map(w => w.id), hybrid: opts.hybrid })
     : undefined
   const quote = await plan(api, count, ceiling)
   const maxModelRequests = opts.hybrid ? count * 8 : opts.generated ? count : 0

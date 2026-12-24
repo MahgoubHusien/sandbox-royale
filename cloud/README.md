@@ -44,7 +44,7 @@ Only progress to 8, 16 and 32 after a clean smaller run with distinct handles, c
 
 Use `--hybrid --approve-model` in place of `--generated --approve-model` after the trusted run passes. Hybrid mode already includes initial strategy generation. The controller asks the same model for a stance on turns 9, 17, 25, 33, 41, 49 and 57. Each request includes the fighter's filtered view and previous stance. Neither Python memory nor API keys cross that boundary.
 
-For four fighters, the ceiling is four generation calls plus 28 advice calls. Output limits are 2,048 and 64 tokens respectively. Input tokens also cost money. Configure an external spending limit before approving a run. The client calls OpenAI directly. An ngrok credit balance does not establish coverage.
+For four fighters, the ceiling is four generation calls plus 28 advice calls. Output limits are 2,048 and 64 tokens respectively. Input tokens also cost money. Configure an external spending limit before approving a run. OpenAI is the default. To use ngrok AI Gateway instead, set `ROYALE_GATEWAY=ngrok`, supply `NGROK_AI_KEY` through a secret manager and choose an available `ROYALE_MODEL`. This mode uses only the ngrok credential. Gateway compatibility and credit coverage still require confirmation.
 
 Advice runs concurrently before the decision clock starts. A failed request spends its slot and leaves the previous stance in place. Generated Python can ignore advice. A confirmed child failure during play allows one switch to the restricted baseline with fresh memory. A lost remote response retires the worker to avoid overlapping commands. Any of these failures disqualifies the run from promotion.
 

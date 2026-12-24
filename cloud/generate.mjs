@@ -15,14 +15,28 @@ Return exactly one Python dict with type and only the listed arguments.
 {"type":"attack","target":"S01"} where target is a visible opponent id within Manhattan range.
 {"type":"heal"} or {"type":"wait"}. All other outputs waste the turn.`
 
-export function generator(model, key, request = fetch) {
+const endpoints = new Map([
+  ['openai', 'https://api.openai.com/v1/chat/completions'],
+  ['ngrok', 'https://gateway.ngrok.ai/v1/chat/completions']
+])
+
+export function modelConfig(env) {
+  const gateway = env.ROYALE_GATEWAY ?? 'openai'
+  if (!endpoints.has(gateway)) throw Error('Unknown inference gateway')
+  const key = gateway === 'ngrok' ? env.NGROK_AI_KEY : env.OPENAI_API_KEY
+  if (!key) throw Error('Missing gateway credential')
+  return { gateway, key, model: env.ROYALE_MODEL }
+}
+
+export function generator(model, key, request = fetch, gateway = 'openai') {
+  if (!endpoints.has(gateway)) throw Error('Unknown inference gateway')
   if (!key || !/^[a-zA-Z0-9._-]{1,64}$/.test(model ?? '')) throw Error('Missing model configuration')
   const body = JSON.stringify({
     model, messages: [{ role: 'user', content: instructions }],
     max_completion_tokens: 2048, store: false
   })
   return async () => {
-    const result = await request('https://api.openai.com/v1/chat/completions', {
+    const result = await request(endpoints.get(gateway), {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45_000),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body
     })
@@ -38,8 +52,8 @@ export function generator(model, key, request = fetch) {
 }
 
 // The broker never accepts a prompt, URL or memory blob from a sandbox.
-export function broker({ model, key, ids, hybrid, request = fetch }) {
-  const generate = generator(model, key, request)
+export function broker({ model, key, ids, hybrid, request = fetch, gateway = 'openai' }) {
+  const generate = generator(model, key, request, gateway)
   const slots = new Map(ids.map(id => [id, new Set()]))
   const records = []
   const plans = new Map()
@@ -68,7 +82,7 @@ export function broker({ model, key, ids, hybrid, request = fetch }) {
     const record = reserve(self.id, turn)
     const previous = plans.get(self.id) ?? 'balanced'
     try {
-      const result = await request('https://api.openai.com/v1/chat/completions', {
+      const result = await request(endpoints.get(gateway), {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
         body: JSON.stringify({
