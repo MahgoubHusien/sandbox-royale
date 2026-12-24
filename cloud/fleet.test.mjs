@@ -164,3 +164,25 @@ test('advice arrives in parallel before the decision window and stays per fighte
   assert.equal(calls.length,4)
   assert.ok(await driver.close())
 })
+
+test('mock transport exercises the hybrid evidence contract without claiming live execution', async () => {
+  const { broker } = await import('./generate.mjs')
+  const { assess } = await import('./evidence.mjs')
+  const { createHash } = await import('node:crypto')
+  const b = broker({ model: 'fixture', key: 'test', ids: roster('fixture',4).map(w => w.id),
+    hybrid: true, request: async (_, opts) => {
+      const content = JSON.parse(opts.body).max_completion_tokens === 64 ? 'loot' : 'def decide(state,memory): pass'
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] })
+    } })
+  const { driver, workers } = mock(4, { advise: b.advise })
+  await driver.prepare(b.strategy)
+  const replay = await play({ mode: 'mock', count: 4, seed: 2, driver })
+  assert.ok(await driver.close())
+  Object.assign(replay,{ lifecycle: driver.lifecycle, execution: driver.execution, model:'fixture',
+    hybrid:true, inference:b.records, recoveries:driver.recoveries })
+  const digest = createHash('sha256').update(JSON.stringify(replay)).digest('hex')
+  for (const worker of workers) worker.replayDigest = digest
+  const report = assess(replay,workers)
+  assert.deepEqual(report.issues,['requires-cloud-mode'])
+  assert.ok(report.metrics.modelRequests > 4 && report.metrics.modelRequests <= 32)
+})

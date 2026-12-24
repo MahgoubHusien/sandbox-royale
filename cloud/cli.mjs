@@ -1,10 +1,11 @@
 import { compute } from 'computesdk'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { parseArgs } from 'node:util'
 import { play, verify } from '../engine/index.mjs'
 import { cleanup, fleet, plan, roster } from './fleet.mjs'
-import { generator } from './generate.mjs'
+import { assess } from './evidence.mjs'
+import { broker } from './generate.mjs'
 
 function save(path, value) {
   const tmp = path + '.tmp'
@@ -41,8 +42,18 @@ async function main() {
   const [command, ...args] = process.argv.slice(2)
   const { values: opts } = parseArgs({ args, options: {
     count: string, seed: string, 'hourly-cap': string, 'run-id': string,
-    generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
+    hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
   } })
+  if (command === 'assess') {
+    const id = opts['run-id']
+    if (!/^[0-9a-f-]{36}$/.test(id ?? '')) throw Error()
+    const load = name => JSON.parse(readFileSync('runs/' + id + '/' + name + '.json', 'utf8'))
+    const report = assess(load('match'), load('fleet'))
+    console.log(JSON.stringify(report))
+    if (!report.passed) process.exitCode = 1
+    return
+  }
+  if (opts.hybrid) opts.generated = true
   if (!process.env.COMPUTE_API_KEY) return fail('Set COMPUTE_API_KEY in the operator environment')
   if (command === 'cleanup') return recover(opts['run-id'])
   const count = Number(opts.count ?? 4)
@@ -56,41 +67,52 @@ async function main() {
   const model = process.env.ROYALE_MODEL
   if (command === 'run' && (!opts['approve-compute'] || !ceiling ||
       (opts.generated && !opts['approve-model']))) return fail('Missing approval or hourly cap')
-  const generate = command === 'run' && opts.generated
-    ? generator(model, process.env.OPENAI_API_KEY) : undefined
-  console.log(await plan(api, count, ceiling))
-  console.log({ count, seed, maxModelRequests: opts.generated ? count : 0, maxTurns: 64 })
+  const runId = randomUUID()
+  const workers = roster(runId, count)
+  const inference = command === 'run' && opts.generated
+    ? broker({ model, key: process.env.OPENAI_API_KEY, ids: workers.map(w => w.id), hybrid: opts.hybrid })
+    : undefined
+  const quote = await plan(api, count, ceiling)
+  const maxModelRequests = opts.hybrid ? count * 8 : opts.generated ? count : 0
+  console.log(quote)
+  console.log({ count, seed, maxModelRequests, maxTurns: 64 })
   if (command === 'plan') return
 
-  const runId = randomUUID()
   const dir = 'runs/' + runId
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   console.log('Private run ID', runId)
-  const workers = roster(runId, count)
   const checkpoint = () => save(dir + '/fleet.json', workers)
   const controller = new AbortController()
   for (const event of ['SIGINT','SIGTERM']) process.once(event, () => controller.abort())
   checkpoint()
-  const driver = fleet({ api, workers, checkpoint, ceiling, signal: controller.signal })
+  const driver = fleet({ api, workers, checkpoint, ceiling, advise: inference?.advise, signal: controller.signal })
   let replay, clean
   try {
-    await driver.prepare(generate)
+    await driver.prepare(inference?.strategy)
     replay = await play({ count, seed, mode: 'cloud', driver })
     verify(replay)
   } finally {
     clean = await driver.close()
     save(dir + '/lifecycle.json', driver.lifecycle)
+    save(dir + '/inference.json', inference?.records ?? [])
     if (!clean) console.error('Inspect outstanding resources. Run cleanup with the private run ID.')
   }
   replay.lifecycle = driver.lifecycle
   replay.execution = driver.execution
-  if (generate) replay.model = model
-  const decisions = replay.frames.flatMap(f => Object.values(f.decisions))
-  const failed = decisions.filter(d => d.status !== 'ok').length
+  if (inference) replay.model = model
+  replay.hybrid = Boolean(opts.hybrid)
+  replay.inference = inference?.records ?? []
+  replay.recoveries = driver.recoveries
+  const digest = createHash('sha256').update(JSON.stringify(replay)).digest('hex')
+  for (const worker of workers) worker.replayDigest = digest
+  checkpoint()
   save(dir + '/match.json', replay)
-  console.log({ turns: replay.frames.length - 1, winner: replay.winner, decisions: decisions.length,
-    failed, clean, distinctStrategies: new Set(driver.execution.map(e => e.digest)).size })
-  if (!clean || failed) process.exitCode = 1
+  const report = assess(replay, workers)
+  save(dir + '/verification.json', report)
+  save(dir + '/metrics.json', { ...report.metrics, quotedComputeUsd: quote.atQuotedRatesUsd,
+    billedComputeUsd: null, billedInferenceUsd: null })
+  console.log(report)
+  if (!clean || !report.passed) process.exitCode = 1
 }
 
 function fail(message) {

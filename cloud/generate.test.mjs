@@ -17,7 +17,7 @@ test('one fixed prompt, explicit model and output budget; truncated source fails
 })
 
 test('cloud CLI refuses unapproved compute and model calls before planning', () => {
-  for (const args of [[], ['--approve-compute'], ['--approve-compute','--hourly-cap','1','--generated']]) {
+  for (const args of [['--approve-compute','--hourly-cap','1','--hybrid'], [], ['--approve-compute'], ['--approve-compute','--hourly-cap','1','--generated']]) {
     const command = spawnSync(process.execPath, ['cloud/cli.mjs','run',...args], {
       encoding: 'utf8', env: { COMPUTE_API_KEY: 'fixture' }
     })
