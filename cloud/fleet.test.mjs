@@ -197,3 +197,17 @@ test('missing recovery evidence cannot silently count as a normal turn', async (
   assert.equal(result.S01.status,'retired')
   assert.ok(await driver.close())
 })
+
+test('a terminal record for a different owner cannot confirm cleanup', async () => {
+  const {driver,live} = mock()
+  await driver.prepare()
+  const box = live.values().next().value
+  const info = box.getInfo
+  box.getInfo = async () => {
+    const value = await info()
+    if (box.gone) value.metadata.label = 'different-run'
+    return value
+  }
+  assert.equal(await driver.close(),false)
+  assert.ok(driver.lifecycle.some(e => e.type === 'unresolved'))
+})

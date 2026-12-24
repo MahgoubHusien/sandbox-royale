@@ -105,6 +105,7 @@ export async function cleanup(api, worker, attempts = 4) {
     const box = await api.getById(worker.handle)
     if (box) {
       const info = await box.getInfo()
+      if (info.metadata?.label !== worker.label) throw Error('Ownership mismatch')
       if (info.status === 'stopped' && info.metadata?.platformStatus === 'destroyed') {
         worker.state = 'destroyed'
         return
