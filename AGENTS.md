@@ -28,3 +28,12 @@
 - The builder owns a scoped change and its regression tests. At changes to lifecycle, game rules, or release behavior, ask an independent read-only reviewer to find a counterexample. If unavailable, label the review as self-review. Keep cloud credentials out of review contexts.
 - Run `npm run verify` and `npm run smoke` in a Git checkout before delivery. The first checks game rules, mocks, local counters, replay determinism and privacy. The second needs Chromium. Keep these checks independent of cloud credits.
 - Use docs/contract.md as the shared interface. Report the measured result, the strongest remaining uncertainty and the next action. Avoid claiming provenance from replay consistency.
+
+## Security and privacy review
+
+Before release or changes to credentials, remote execution, Git hooks or automation, request two independent read-only reviews. Give reviewers only the relevant files and sanitized evidence. Keep secrets and raw logs out of their context.
+
+- Security reviewer checks who can run code, access credentials, change permissions, create resources or spend credits.
+- Privacy reviewer checks tracked files, history, metadata, artifacts and logs for secrets, personal information and nonpublic material.
+
+Record the scope and counterexamples. Fix confirmed issues and test them before release. If either review is unavailable, disclose the gap. These are human or agent review assignments, not automated GitHub checks.
