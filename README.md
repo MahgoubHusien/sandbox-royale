@@ -4,6 +4,8 @@ Watch robots race for loot and fight inside a shrinking storm. Pick a robot to s
 
 The included match uses **eight scripted local bots**. The experimental [ComputeSDK driver](cloud/README.md) runs each strategy in its own remote sandbox. Live placement, isolation, generation and teardown still need a real cloud run.
 
+For the four-fighter rehearsal, run `node --test cloud/rehearsal.test.mjs` after setup. It executes trusted Python locally and checks persistent memory. The [operator guide](cloud/README.md) covers live runs and optional model advice.
+
 ## Watch a match
 
 Use Node.js 24 and npm. No API key is needed.
