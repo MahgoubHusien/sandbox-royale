@@ -2,6 +2,18 @@
 
 **Experimental.** Only the offline and mock paths have been tested. Start with the [four-worker counter](../docs/cloud.md). A failed plan or missing capability is a reason to stop. Never replace a cloud worker with a local bot.
 
+## Four-fighter pilot
+
+Use a trusted checkout with Node 24, Python 3 and `npm ci --ignore-scripts`. Run each stage separately from the repository root. The launcher reads credentials from an operator secret manager via environment variables or prompts privately in a terminal. Never put keys in command arguments, chat or Git.
+
+1. Run `python3 scripts/pilot.py plan`. Only the ComputeSDK key is needed. This previews two E2B and two Modal placements and prints the hybrid inference estimate without launching workers.
+2. Run `python3 scripts/pilot.py trusted --approve-cost` to test four handwritten Python fighters. Check the report, actual charges and teardown in the provider dashboard.
+3. Once isolation is confirmed, run `python3 scripts/pilot.py hybrid --approve-cost` for a separate match using direct OpenAI inference. It also needs an OpenAI key. Do not proceed after an unresolved or degraded run.
+
+Each paid invocation requests 15 minutes per sandbox and checks a combined $0.50 compute allowance before creating workers. The hybrid stage allows four strategy calls and up to 28 stance calls. Its $0.30 model allowance assumes GPT-5.4 mini at $0.75 per million input tokens and $4.50 per million output tokens. Requests are limited to 8 KiB each with a 256-token overhead estimate. Confirm current rates before use.
+
+These are per-run checks. They cannot cap the account bill, taxes, top-ups, provider overruns or repeated launches. Set provider spending controls separately. Keep private run IDs for cleanup. Build the replay only after checking the report with `npm run build -- runs/<id>/match.json`, replacing the placeholder with the run ID.
+
 ## Inspect placement
 
 Provide `COMPUTE_API_KEY` through a secret manager for a dedicated ComputeSDK project. Never commit it. The CLI requests managed small sandboxes split evenly between E2B and Modal. Check account rates, free-credit eligibility, CPU and disk limits, permissions, Python 3, and concurrent capacity.
