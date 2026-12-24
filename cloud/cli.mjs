@@ -1,0 +1,102 @@
+import { compute } from 'computesdk'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { parseArgs } from 'node:util'
+import { play, verify } from '../engine/index.mjs'
+import { cleanup, fleet, plan, roster } from './fleet.mjs'
+import { generator } from './generate.mjs'
+
+function save(path, value) {
+  const tmp = path + '.tmp'
+  writeFileSync(tmp, JSON.stringify(value) + '\n', { mode: 0o600, flush: true })
+  renameSync(tmp, path)
+}
+
+const api = compute.instances
+const string = { type: 'string' }
+const boolean = { type: 'boolean' }
+
+async function recover(id) {
+  if (!/^[0-9a-f-]{36}$/.test(id ?? '')) throw Error()
+  const path = 'runs/' + id + '/fleet.json'
+  const workers = JSON.parse(readFileSync(path, 'utf8'))
+  if (![4, 8, 16, 32].includes(workers.length)) throw Error()
+  const expected = roster(id, workers.length)
+  for (const [i, worker] of workers.entries()) {
+    if (worker.label !== expected[i].label || worker.id !== expected[i].id) throw Error()
+  }
+  for (const worker of workers) {
+    try {
+      await cleanup(api, worker)
+    } catch {
+      worker.state = 'unresolved'
+    }
+    save(path, workers)
+    console.log(worker.id, worker.state)
+  }
+  if (workers.some(w => w.state === 'unresolved')) throw Error()
+}
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2)
+  const { values: opts } = parseArgs({ args, options: {
+    count: string, seed: string, 'hourly-cap': string, 'run-id': string,
+    generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
+  } })
+  if (!process.env.COMPUTE_API_KEY) return fail('Set COMPUTE_API_KEY in the operator environment')
+  if (command === 'cleanup') return recover(opts['run-id'])
+  const count = Number(opts.count ?? 4)
+  const seed = Number(opts.seed ?? 1)
+  const ceiling = opts['hourly-cap'] === undefined ? undefined : Number(opts['hourly-cap'])
+  if (!['plan','run'].includes(command) || ![4,8,16,32].includes(count) ||
+      !Number.isInteger(seed) || seed < 1 || seed > 0xffffffff ||
+      (ceiling !== undefined && (!Number.isFinite(ceiling) || ceiling <= 0))) {
+    return fail('Check command, count, seed or hourly cap in cloud/README.md')
+  }
+  const model = process.env.ROYALE_MODEL
+  if (command === 'run' && (!opts['approve-compute'] || !ceiling ||
+      (opts.generated && !opts['approve-model']))) return fail('Missing approval or hourly cap')
+  const generate = command === 'run' && opts.generated
+    ? generator(model, process.env.OPENAI_API_KEY) : undefined
+  console.log(await plan(api, count, ceiling))
+  console.log({ count, seed, maxModelRequests: opts.generated ? count : 0, maxTurns: 64 })
+  if (command === 'plan') return
+
+  const runId = randomUUID()
+  const dir = 'runs/' + runId
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  console.log('Private run ID', runId)
+  const workers = roster(runId, count)
+  const checkpoint = () => save(dir + '/fleet.json', workers)
+  const controller = new AbortController()
+  for (const event of ['SIGINT','SIGTERM']) process.once(event, () => controller.abort())
+  checkpoint()
+  const driver = fleet({ api, workers, checkpoint, ceiling, signal: controller.signal })
+  let replay, clean
+  try {
+    await driver.prepare(generate)
+    replay = await play({ count, seed, mode: 'cloud', driver })
+    verify(replay)
+  } finally {
+    clean = await driver.close()
+    save(dir + '/lifecycle.json', driver.lifecycle)
+    if (!clean) console.error('Inspect outstanding resources. Run cleanup with the private run ID.')
+  }
+  replay.lifecycle = driver.lifecycle
+  replay.execution = driver.execution
+  if (generate) replay.model = model
+  const decisions = replay.frames.flatMap(f => Object.values(f.decisions))
+  const failed = decisions.filter(d => d.status !== 'ok').length
+  save(dir + '/match.json', replay)
+  console.log({ turns: replay.frames.length - 1, winner: replay.winner, decisions: decisions.length,
+    failed, clean, distinctStrategies: new Set(driver.execution.map(e => e.digest)).size })
+  if (!clean || failed) process.exitCode = 1
+}
+
+function fail(message) {
+  console.error(message)
+  process.exitCode = 1
+}
+
+// SDK errors can contain request metadata. Do not forward raw exceptions to logs.
+main().catch(() => fail('Cloud operation failed. Check provider configuration and private run state.'))
