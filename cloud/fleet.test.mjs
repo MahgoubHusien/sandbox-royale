@@ -1,0 +1,124 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { play, verify } from '../engine/index.mjs'
+import { fleet, plan, roster } from './fleet.mjs'
+
+function mock(count = 4, overrides = {}) {
+  const live = new Map()
+  const rate = { usd: 0.25, per: 'hour' }
+  const workers = roster('test', count)
+  const api = {
+    async plan({ only }) { return { ok: true, rate, placement: { provider: only[0] } } },
+    async create({ label, only, timeout }) {
+      const instanceId = 'private-' + label
+      const files = new Map()
+      const box = {
+        instanceId,
+        filesystem: { async writeFile(path, value) { files.set(path, value) } },
+        async getInfo() {
+          const active = live.has(instanceId)
+          return {
+            status: active ? 'running' : 'stopped', timeout,
+            metadata: { label, provider: only[0], placement: { rate },
+              platformStatus: active ? 'running' : 'destroyed' }
+          }
+        },
+        async runCommand(command) {
+          if (command.startsWith('mkdir')) return { exitCode: 0 }
+          const state = JSON.parse(Buffer.from(command.split('echo ')[1].split(' ')[0], 'base64'))
+          assert.ok(files.has('/tmp/royale/runner.py'))
+          assert.equal(state.self.id, label.slice(-3))
+          const value = { id: state.self.id, turn: state.turn, action: { type: 'wait' } }
+          return { exitCode: 0, stdout: JSON.stringify(value) }
+        }
+      }
+      live.set(instanceId, box)
+      return box
+    },
+    async destroy(id) { live.get(id).gone = true },
+    async getById(id) {
+      const box = live.get(id)
+      if (box?.gone) live.delete(id)
+      return box
+    },
+    async list() { return [...live.values()] }
+  }
+  const driver = fleet({ api, workers, checkpoint() {}, ceiling: 1, ...overrides })
+  return { live, api, driver, workers }
+}
+
+test('reject excessive or unknown rates', async () => {
+  const { api } = mock()
+  assert.equal((await plan(api, 4, 1)).atQuotedRatesUsd, 0.25)
+  await assert.rejects(plan(api, 4, 0.01), /ceiling/)
+  await assert.rejects(plan(api, 64, 1), /fleet size/)
+  api.plan = async ({ only }) => ({ ok: true, placement: { provider: only[0] } })
+  await assert.rejects(plan(api, 4, 1), /Rate/)
+})
+
+for (const count of [4, 8, 16, 32]) {
+  test('mock fleet plays, verifies and retires ' + count + ' workers', async () => {
+    const { driver, live } = mock(count)
+    await driver.prepare()
+    const replay = await play({ mode: 'mock', count, seed: 2, driver })
+    assert.equal(await driver.close(), true)
+    replay.lifecycle = driver.lifecycle
+    replay.execution = driver.execution
+    assert.equal(verify(replay), true)
+    assert.equal(live.size, 0)
+    assert.equal(replay.lifecycle.filter(e => e.type === 'destroyed').length, count)
+    assert.ok(!JSON.stringify(replay).includes('private-'))
+  })
+}
+
+test('lost creation response reconciles by exact label', async () => {
+  const { driver, api, live } = mock()
+  const create = api.create
+  api.create = async opts => {
+    const box = await create(opts)
+    if (opts.label.endsWith('01')) throw Error('Lost response')
+    return box
+  }
+  await assert.rejects(driver.prepare(), /Lost response/)
+  assert.equal(await driver.close(), true)
+  assert.equal(live.size, 0)
+})
+
+test('a late command is never retried or applied to another turn', async () => {
+  const { driver, live } = mock(4, { turnMs: 15 })
+  await driver.prepare()
+  const box = live.values().next().value
+  let calls = 0
+  box.runCommand = async () => { calls++; await sleep(45); return { exitCode: 1 } }
+  for (const turn of [1, 2]) {
+    const out = await driver.decide(['S01','S02'].map(id => ({ self: { id }, turn })), turn)
+    assert.equal(out.S01.status, 'retired')
+    assert.equal(out.S02.status, 'ok')
+  }
+  assert.equal(calls, 1)
+  await driver.close()
+})
+
+test('unconfirmed deletion cannot count as success', async () => {
+  const { driver, api } = mock()
+  await driver.prepare()
+  api.destroy = async () => { throw Error('Delete failed') }
+  assert.equal(await driver.close(), false)
+  assert.ok(driver.lifecycle.every(e => e.type !== 'destroyed'))
+})
+
+test('failed isolation preflight prevents generation', async () => {
+  const { driver, api } = mock()
+  const create = api.create
+  api.create = async opts => {
+    const box = await create(opts)
+    const run = box.runCommand
+    box.runCommand = cmd => cmd.endsWith('generated') ? { exitCode: 1 } : run(cmd)
+    return box
+  }
+  let calls = 0
+  await assert.rejects(driver.prepare(async () => calls++), /Remote command/)
+  assert.equal(calls, 0)
+  assert.equal(await driver.close(), true)
+})
