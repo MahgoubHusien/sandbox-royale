@@ -103,6 +103,7 @@ async function main() {
   replay.hybrid = Boolean(opts.hybrid)
   replay.inference = inference?.records ?? []
   replay.recoveries = driver.recoveries
+  replay.cleanupConfirmed = clean
   const digest = createHash('sha256').update(JSON.stringify(replay)).digest('hex')
   for (const worker of workers) worker.replayDigest = digest
   checkpoint()

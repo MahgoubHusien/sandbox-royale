@@ -80,7 +80,7 @@ const fixture = id => ({
 function parse(result, obs) {
   if (result.exitCode !== 0 || result.stdout.length > 1024) throw Error('Remote command failed')
   const value = JSON.parse(result.stdout)
-  if (value.id !== obs.self.id || value.turn !== obs.turn || !value.action) throw Error('Invalid envelope')
+  if (value.id !== obs.self.id || value.turn !== obs.turn || typeof value.recovered !== 'boolean' || !value.action) throw Error('Invalid envelope')
   return value
 }
 

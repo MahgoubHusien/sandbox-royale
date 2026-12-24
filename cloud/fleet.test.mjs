@@ -29,7 +29,7 @@ function mock(count = 4, overrides = {}) {
           const state = JSON.parse(Buffer.from(command.split('echo ')[1].split(' ')[0], 'base64'))
           assert.ok(files.has('/tmp/royale/runner.py'))
           assert.equal(state.self.id, label.slice(-3))
-          const value = { id: state.self.id, turn: state.turn, action: { type: 'wait' } }
+          const value = { recovered: false, id: state.self.id, turn: state.turn, action: { type: 'wait' } }
           return { exitCode: 0, stdout: JSON.stringify(value) }
         }
       }
@@ -179,10 +179,21 @@ test('mock transport exercises the hybrid evidence contract without claiming liv
   const replay = await play({ mode: 'mock', count: 4, seed: 2, driver })
   assert.ok(await driver.close())
   Object.assign(replay,{ lifecycle: driver.lifecycle, execution: driver.execution, model:'fixture',
-    hybrid:true, inference:b.records, recoveries:driver.recoveries })
+    hybrid:true, cleanupConfirmed:true, inference:b.records, recoveries:driver.recoveries })
   const digest = createHash('sha256').update(JSON.stringify(replay)).digest('hex')
   for (const worker of workers) worker.replayDigest = digest
   const report = assess(replay,workers)
   assert.deepEqual(report.issues,['requires-cloud-mode'])
   assert.ok(report.metrics.modelRequests > 4 && report.metrics.modelRequests <= 32)
+})
+
+test('missing recovery evidence cannot silently count as a normal turn', async () => {
+  const {driver,live} = mock()
+  await driver.prepare()
+  live.values().next().value.runCommand = async () => ({
+    exitCode:0,stdout:JSON.stringify({id:'S01',turn:1,action:{type:'wait'}})
+  })
+  const result = await driver.decide(['S01','S02'].map(id => ({self:{id},turn:1})),1)
+  assert.equal(result.S01.status,'retired')
+  assert.ok(await driver.close())
 })

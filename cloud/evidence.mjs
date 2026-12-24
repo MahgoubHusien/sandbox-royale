@@ -12,6 +12,7 @@ export function assess(replay, workers) {
   const metrics = {}
   try {
     verify(replay)
+    if (replay.cleanupConfirmed !== true) issues.add("cleanup-or-journal-unconfirmed")
     if (replay.mode !== 'cloud') issues.add('requires-cloud-mode')
     const decisions = replay.frames.flatMap(frame => Object.values(frame.decisions))
     metrics.turns = replay.frames.length - 1

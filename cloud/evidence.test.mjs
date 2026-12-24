@@ -47,7 +47,7 @@ async function fixture(hybrid = false) {
     if (worker.state === 'ready') driver.retire(worker.id, replay.frames.length - 1)
   }
   if (hybrid) replay.model = 'fixture'
-  Object.assign(replay, { lifecycle, execution, hybrid, inference, recoveries: [] })
+  Object.assign(replay, { lifecycle, execution, hybrid, inference, cleanupConfirmed: true, recoveries: [] })
   return { replay, workers }
 }
 
@@ -86,6 +86,8 @@ test('reject inconsistent or degraded records even with matching file digests', 
     ({ replay }) => { replay.inference[0] = replay.inference[1] },
     ({ replay }) => { replay.inference.at(-1).status = 'fallback' },
     ({ replay }) => { replay.inference.pop() },
+    ({ replay }) => { replay.cleanupConfirmed = false },
+    ({ replay }) => { delete replay.cleanupConfirmed },
     ({ replay }) => { replay.recoveries.push({ id: 'S01', turn: 1 }) }
   ]
   for (const mutate of mutations) {
