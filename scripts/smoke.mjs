@@ -9,6 +9,7 @@ page.on('pageerror', (e) => errors.push(e.message))
 try {
   const click = (id) => page.locator('#' + id).click({ timeout: 6000 })
   const label = (id) => page.locator('#' + id).innerText()
+  assert.equal(await page.locator('#save').isEnabled(), true)
   await click('play')
   await page.waitForFunction(() => document.querySelector('#seek').value > 0)
   await click('play')
@@ -27,6 +28,7 @@ try {
   }
   await upload()
   await page.waitForFunction(() => document.querySelectorAll('nav button').length === 4)
+  assert.equal(await page.locator('#save').isDisabled(), true)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.evaluate(() => window.renderTurn(0))
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
@@ -52,6 +54,7 @@ try {
   await upload()
   await page.locator('#fleet').waitFor({ state: 'visible', timeout: 5000 })
   await page.evaluate((n) => window.renderTurn(n), turn)
+  assert.equal(await page.locator('#save').isDisabled(), true)
   assert.match(await label('fleet'), /unverified origin/)
   assert.match(await label('result'), /NO OFFICIAL RESULT/)
   assert.match(await label('totals'), /0 destroyed · 1 unresolved · 3 unknown/)

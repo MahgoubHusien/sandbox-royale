@@ -86,6 +86,7 @@ test('reject inconsistent or degraded records even with matching file digests', 
     ({ replay }) => { replay.inference[0] = replay.inference[1] },
     ({ replay }) => { replay.inference.at(-1).status = 'fallback' },
     ({ replay }) => { replay.inference.pop() },
+    ({ replay }) => { replay.lifecycle.at(-1).ms = 1700000000000 },
     ({ replay }) => { replay.cleanupConfirmed = false },
     ({ replay }) => { delete replay.cleanupConfirmed },
     ({ replay }) => { replay.recoveries.push({ id: 'S01', turn: 1 }) }

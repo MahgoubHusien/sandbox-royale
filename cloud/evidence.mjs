@@ -79,7 +79,7 @@ function inspectRecords(replay, workers, issues, metrics) {
       destroyed++
     } else issues.add('lifecycle-or-cleanup-mismatch')
   }
-  if (lifecycle.some((e, i) => !timestamp(e.ms) ||
+  if (lifecycle.some((e, i) => !timestamp(e.ms) || e.ms > 900000 ||
       (i > 0 && (e.ms < lifecycle[i - 1].ms || e.turn < lifecycle[i - 1].turn)))) {
     issues.add('lifecycle-order')
   } else {

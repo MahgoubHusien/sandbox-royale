@@ -10,6 +10,7 @@ const text = (id, s) => {
 }
 const capture = location.hash === '#capture'
 const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches
+let importedReplay = false
 let replay,
   arena,
   t = 0,
@@ -145,6 +146,7 @@ function draw() {
     const outcome = replay.winner ? name(replay.winner) + ' wins' : 'Draw'
     const cloud = replay.mode === 'cloud'
     const degraded = cloud && (
+      importedReplay ||
       replay.cleanupConfirmed !== true ||
       !Array.isArray(replay.recoveries) || replay.recoveries.length ||
       !Array.isArray(replay.inference) || replay.inference.some(record => record?.status !== 'ok') ||
@@ -177,9 +179,13 @@ function follow(id) {
   text('camera', 'Following')
   draw()
 }
-function load(r) {
+function load(r, imported = false) {
   verify(r)
   if (r.mode === 'cloud') validateLifecycle(r)
+  // Imported files have no trusted export step or private fleet manifest.
+  importedReplay = imported
+  el('save').disabled = imported
+  el('save').title = imported ? 'Only the bundled replay is available for export' : ''
   el('fleet').hidden = r.mode !== 'cloud'
   arena?.dispose()
   replay = r
@@ -262,6 +268,7 @@ el('stage').onclick = (e) => {
   else toggle()
 }
 el('save').onclick = () => {
+  if (importedReplay) return
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([JSON.stringify(replay)], { type: 'application/json' }))
   a.download = 'royale-' + replay.seed + '.json'
@@ -274,7 +281,7 @@ el('file').onchange = async (e) => {
   if (!file) return
   try {
     if (file.size > 5000000) throw Error()
-    load(JSON.parse(await file.text()))
+    load(JSON.parse(await file.text()), true)
   } catch {
     showError('Could not verify this replay. Choose a valid match JSON.')
   }
