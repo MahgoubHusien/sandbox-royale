@@ -1,10 +1,15 @@
 import { build } from 'esbuild'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { play, verify } from '../engine/index.mjs'
+import { dirname, join } from 'node:path'
+import { publicReplay } from '../cloud/export.mjs'
+import { play } from '../engine/index.mjs'
 
 const read = (p) => readFileSync(p, 'utf8')
-const replay = process.argv[2] ? JSON.parse(read(process.argv[2])) : await play({ seed: 317, count: 8 })
-verify(replay)
+const input = process.argv[2] ? JSON.parse(read(process.argv[2])) : await play({ seed: 317, count: 8 })
+const workers = input.mode === 'cloud'
+  ? JSON.parse(read(join(dirname(process.argv[2]), 'fleet.json')))
+  : undefined
+const replay = publicReplay(input, workers)
 const { outputFiles } = await build({
   entryPoints: ['web/player.js'],
   bundle: true,

@@ -99,3 +99,31 @@ test('reject inconsistent or degraded records even with matching file digests', 
   }
   assert.equal(assess(null, null).passed, false)
 })
+
+import { publicReplay } from './export.mjs'
+
+test('cloud export drops private metadata and requires the original matching manifest', async () => {
+  const data = await fixture(true)
+  const { replay, workers } = data
+  const marker = 'private-marker'
+  replay.model = marker
+  replay.operator = marker
+  for (const rows of [replay.inference, replay.lifecycle, replay.execution]) rows[0].debug = marker
+  assert.ok(bind(data).passed)
+  const clean = publicReplay(replay, workers)
+  const json = JSON.stringify(clean)
+  assert.ok(!json.includes(marker) && !json.includes('private-handle') && !json.includes('digest'))
+  assert.equal(clean.lifecycle.length,12)
+  assert.deepEqual(clean.frames,replay.frames)
+  assert.throws(() => publicReplay(replay), /assessment/)
+  workers[0].state = 'unresolved'
+  assert.throws(() => publicReplay(replay,workers), /assessment/)
+})
+
+test('local exports omit arbitrary metadata and reject extra fields in verified frames', async () => {
+  const replay = await play({ count:4 })
+  replay.lifecycle = [{ debug:'private-marker' }]
+  assert.deepEqual(publicReplay(replay).lifecycle,[])
+  replay.frames[0].extra = 'private-marker'
+  assert.throws(() => publicReplay(replay), /Frame mismatch/)
+})
