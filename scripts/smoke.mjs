@@ -56,6 +56,7 @@ try {
   await page.evaluate((n) => window.renderTurn(n), turn)
   assert.equal(await page.locator('#save').isDisabled(), true)
   assert.match(await label('fleet'), /unverified origin/)
+  assert.equal(await page.locator('#timings').isVisible(), false)
   assert.match(await label('result'), /NO OFFICIAL RESULT/)
   assert.match(await label('totals'), /0 destroyed · 1 unresolved · 3 unknown/)
   await page.evaluate(() => window.renderTurn(0))

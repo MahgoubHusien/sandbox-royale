@@ -1,3 +1,4 @@
+import { timingReport, showTiming } from './timing.js'
 import { validateLifecycle, fleetSummary } from './lifecycle.js'
 import { createArena } from './arena.js'
 import { colorOf } from './robots.js'
@@ -187,6 +188,12 @@ function load(r, imported = false) {
   el('save').disabled = imported
   el('save').title = imported ? 'Only the bundled replay is available for export' : ''
   el('fleet').hidden = r.mode !== 'cloud'
+  const timing = !imported && timingReport(r)
+  el('timings').hidden = !timing || capture
+  el('timings').onclick = timing ? () => {
+    setPlaying(false)
+    showTiming(timing)
+  } : null
   arena?.dispose()
   replay = r
   end = r.frames.length - 1
@@ -293,6 +300,7 @@ function showError(s) {
   setTimeout(() => (el('error').hidden = true), 5500)
 }
 window.onkeydown = (e) => {
+  if (el('timing').open) return
   if (e.key === 'Escape') $('aside').hidden = true
   if (e.target.matches('input,button,summary')) return
   if (e.code === 'Space') {

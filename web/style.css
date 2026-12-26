@@ -506,3 +506,74 @@ pre {
     top: 180px;
   }
 }
+#timings {
+  margin-top: 5px;
+  padding: 4px 7px;
+}
+#timing {
+  width: min(620px, 94vw);
+  padding: clamp(16px, 3vw, 30px);
+  border: var(--line);
+  border-radius: 18px;
+  background: #101e33;
+  color: white;
+}
+#timing::backdrop {
+  background: #091626ad;
+}
+#timing form {
+  float: right;
+}
+#timing p {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #c1d4e7;
+}
+#timing small, #timing b {
+  color: var(--ice);
+}
+#timing em {
+  font-style: normal;
+  color: #ffb85b;
+}
+#workers summary {
+  color: white;
+  padding: 3px 0;
+  display: grid;
+  grid-template-columns: 8.5em 1fr 5.5em;
+  align-items: center;
+  font: clamp(11px, 2vw, 13px)/2.25 monospace;
+}
+#workers summary:hover, #workers details[open] summary {
+  color: var(--ice);
+}
+#workers summary::-webkit-details-marker {
+  display: none;
+}
+#workers details p {
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+#workers span:last-child {
+  text-align: right;
+}
+.track {
+  position: relative;
+  height: 10px;
+  background: #081528;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.track i {
+  position: absolute;
+  inset: 0;
+  background: #ffb85b;
+}
+.track i:first-child {
+  z-index: 2;
+  background: #35455d;
+}
+.track i:nth-child(2) {
+  z-index: 1;
+  background: var(--ice);
+}
