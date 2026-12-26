@@ -87,3 +87,41 @@ test('combined placement costs fit one balance and remain private', async () => 
   response.creditBalanceUsd = 0.2
   await assert.rejects(plan(api,4,0.5,true),/funds/)
 })
+
+test('preview names both provider outcomes without echoing arbitrary SDK values', async () => {
+  const api = { async plan({only}) {
+    if (only[0] === 'e2b') throw Object.assign(Error('private-marker'), { status:401 })
+    return { ok:false, reason:'no_market_capacity', debug:'private-marker' }
+  } }
+  await assert.rejects(plan(api,4,0.5,true), error => {
+    assert.match(error.message,/e2b · Authentication rejected/)
+    assert.match(error.message,/modal · No market capacity/)
+    assert.doesNotMatch(error.message,/private-marker/)
+    return true
+  })
+  api.plan = async () => ({ ok:false, reason:'private-marker' })
+  await assert.rejects(plan(api,4,0.5,true), error => !error.message.includes('private-marker'))
+})
+
+test('actual SDK sends two dry runs and CLI explains missing holds without logging balances', () => {
+  const code = `
+    globalThis.fetch = async (_, options) => {
+      const body = JSON.parse(options.body)
+      if (!body.dryRun) throw Error('wrong endpoint')
+      const provider = body.only[0]
+      const plan = {ok:true, placement:{provider,source:'house'}, rate:{usd:0.25,per:'hour'},
+        creditBalanceUsd:17.12345, debug:'private-marker'}
+      if (provider === 'modal') plan.requiredHoldUsd = 0.08
+      return Response.json({dryRun:true,plan})
+    }
+    process.argv = ['node','cloud/cli.mjs','plan','--pilot','--hybrid','--hourly-cap','0.5']
+    await import('./cloud/cli.mjs')
+  `
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e',code], {
+    encoding:'utf8',env:{COMPUTE_API_KEY:'fixture'}
+  })
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/e2b · Missing or invalid credit hold/)
+  assert.match(result.stderr,/modal · Quote accepted/)
+  assert.doesNotMatch(result.stdout + result.stderr,/private-marker|17\.12345|fixture/)
+})

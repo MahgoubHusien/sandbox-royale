@@ -21,32 +21,76 @@ function hourly(rate) {
   return rate.usd * 3600 / costPerSecond[rate.per]
 }
 
-export async function plan(api, count, ceiling, pilot = false) {
-  let available = Infinity
-  if (![4, 8, 16, 32].includes(count)) throw Error('Invalid fleet size')
-  const placements = await Promise.all(providers.map(async provider => {
-    const p = await api.plan(options(provider, ceiling))
-    if (!p.ok || p.placement?.provider !== provider || p.placement.source === 'own-key') {
-      throw Error('Placement unavailable')
-    }
-    const perHour = hourly(p.rate)
-    if (ceiling !== undefined && perHour > ceiling) throw Error('Rate exceeds ceiling')
-    const placement = { provider, perHour, quantity: count / 2, holdEachUsd: p.requiredHoldUsd }
-    if (pilot) {
-      if (!Number.isFinite(p.creditBalanceUsd)) throw Error('Missing account balance')
-      available = Math.min(available, p.creditBalanceUsd)
-      const estimate = p.estimatedCostUsd ?? perHour / 4
-      if (!Number.isFinite(estimate) || estimate < 0) throw Error('Invalid provider estimate')
-      placement.estimateEachUsd = Math.max(estimate, perHour / 4)
-    }
-    return placement
-  }))
+// Only fixed, locally controlled messages may cross the CLI boundary.
+export class PlanError extends Error {}
+
+function refusal(code, status) {
+  if (status === 401 || ['unauthorized', 'unauthenticated', 'invalid_api_key'].includes(code))
+    return 'Authentication rejected. Check the ComputeSDK key.'
+  if (status === 403 || code === 'forbidden') return 'Permission denied. Check project access.'
+  if (status === 402 || code === 'insufficient_credits') return 'Insufficient ComputeSDK credits.'
+  if (status === 429 || code === 'rate_limited') return 'Rate limited. Retry the preview later.'
+  if (status >= 500 && status < 600) return 'ComputeSDK service error. Retry the preview later.'
+  if (code === 'no_market_capacity') return 'No market capacity for this placement.'
+  if (code === 'dry_run_unsupported') return 'Dry run unsupported. Check the dashboard for leftover resources.'
+  if (['max_price_exceeded','price_too_high'].includes(code)) return 'Provider rate exceeds the ceiling.'
+  if (status === 400 || status === 422 || code === 'invalid_argument')
+    return 'Request rejected. Check the provider, size, routing and lifetime options.'
+  return 'No eligible placement confirmed for this size, price and lifetime.'
+}
+
+async function quoteProvider(api, provider, count, ceiling, pilot) {
+  let p
+  try {
+    p = await api.plan({ ...options(provider, ceiling), signal: AbortSignal.timeout(30000) })
+  } catch (error) {
+    if (['TimeoutError', 'AbortError'].includes(error?.name)) throw new PlanError('Preview timed out.')
+    if (error instanceof TypeError && !error.status) throw new PlanError('Network or SDK request failed.')
+    throw new PlanError(refusal(error?.code, error?.status))
+  }
+  if (p?.ok !== true) throw new PlanError(refusal(p?.reason))
+  if (p.placement?.provider !== provider) throw new PlanError('Requested provider was not confirmed.')
+  if (p.placement.source === 'own-key') throw new PlanError('Expected a managed placement.')
+  let perHour
+  try {
+    perHour = hourly(p.rate)
+  } catch {
+    throw new PlanError('Rate unavailable.')
+  }
+  if (ceiling !== undefined && perHour > ceiling) throw new PlanError('Rate exceeds ceiling.')
+  const placement = { provider, perHour, quantity: count / 2, holdEachUsd: p.requiredHoldUsd }
   if (pilot) {
+    if (!Number.isFinite(p.creditBalanceUsd)) throw new PlanError('Missing account balance.')
+    if (!Number.isFinite(p.requiredHoldUsd) || p.requiredHoldUsd < 0)
+      throw new PlanError('Missing or invalid credit hold.')
+    const estimate = p.estimatedCostUsd ?? perHour / 4
+    if (!Number.isFinite(estimate) || estimate < 0) throw new PlanError('Invalid provider estimate.')
+    placement.estimateEachUsd = Math.max(estimate, perHour / 4)
+  }
+  return { placement, balance: p.creditBalanceUsd }
+}
+
+export async function plan(api, count, ceiling, pilot = false) {
+  if (![4, 8, 16, 32].includes(count)) throw Error('Invalid fleet size')
+  const results = await Promise.allSettled(
+    providers.map(provider => quoteProvider(api, provider, count, ceiling, pilot))
+  )
+  if (results.some(r => r.status === 'rejected')) {
+    const lines = results.map((r, i) => {
+      const detail = r.status === 'fulfilled' ? 'Quote accepted.'
+        : r.reason instanceof PlanError ? r.reason.message : 'Preview failed.'
+      return providers[i] + ' · ' + detail
+    })
+    throw new PlanError(lines.join('\n'))
+  }
+  const placements = results.map(r => r.value.placement)
+  if (pilot) {
+    const available = Math.min(...results.map(r => r.value.balance))
     const reserved = placements.reduce((sum,p) =>
       sum + Math.max(p.holdEachUsd, p.estimateEachUsd) * p.quantity, 0)
-    if (!Number.isFinite(reserved) || reserved > available || reserved > count * ceiling / 4) {
-      throw Error('Fleet cost or hold exceeds available pilot funds')
-    }
+    if (!Number.isFinite(reserved) || reserved > count * ceiling / 4)
+      throw new PlanError('Combined quote or hold exceeds the pilot funds limit.')
+    if (reserved > available) throw new PlanError('Insufficient available funds for all four workers.')
   }
   const atQuotedRatesUsd = placements.reduce((sum, p) => sum + p.perHour * p.quantity / 4, 0)
   return { placements, ttlMs, atQuotedRatesUsd, worstComputeUsd: ceiling && ceiling * count / 4 }

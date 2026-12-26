@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID, createHash } from 'node:crypto'
 import { parseArgs } from 'node:util'
 import { play, verify } from '../engine/index.mjs'
-import { cleanup, fleet, plan, roster } from './fleet.mjs'
+import { cleanup, fleet, plan, PlanError, roster } from './fleet.mjs'
 import { assess } from './evidence.mjs'
 import { checkPilotQuote, pilotPlan, pilotTransport } from './pilot.mjs'
 import { broker, modelConfig } from './generate.mjs'
@@ -83,7 +83,13 @@ async function main() {
   const inference = command === 'run' && opts.generated
     ? broker({ ...(config ?? modelConfig(process.env)), ids: workers.map(w => w.id), hybrid: opts.hybrid })
     : undefined
-  const quote = await plan(api, count, ceiling, Boolean(pilot))
+  let quote
+  try {
+    quote = await plan(api, count, ceiling, Boolean(pilot))
+  } catch (error) {
+    if (error instanceof PlanError) return fail('Plan stopped before launch.\n' + error.message)
+    throw error
+  }
   if (pilot) {
     console.log(pilot)
     checkPilotQuote(quote, pilot)
