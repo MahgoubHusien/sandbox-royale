@@ -5,11 +5,21 @@ import { publicReplay } from '../cloud/export.mjs'
 import { play } from '../engine/index.mjs'
 
 const read = (p) => readFileSync(p, 'utf8')
-const input = process.argv[2] ? JSON.parse(read(process.argv[2])) : await play({ seed: 317, count: 8 })
-const workers = input.mode === 'cloud'
-  ? JSON.parse(read(join(dirname(process.argv[2]), 'fleet.json')))
-  : undefined
-const replay = publicReplay(input, workers)
+async function loadReplay(path) {
+  if (!path) return publicReplay(await play({ seed: 317, count: 8 }))
+  try {
+    const input = JSON.parse(read(path))
+    const workers = input.mode === 'cloud'
+      ? JSON.parse(read(join(dirname(path), 'fleet.json')))
+      : undefined
+    return publicReplay(input, workers)
+  } catch {
+    // Native JSON and filesystem errors can include private values and paths.
+    throw Error('Replay export refused. Verify the match and its original fleet records.')
+  }
+}
+
+const replay = await loadReplay(process.argv[2])
 const { outputFiles } = await build({
   entryPoints: ['web/player.js'],
   bundle: true,

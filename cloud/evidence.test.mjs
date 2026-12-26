@@ -128,3 +128,18 @@ test('local exports omit arbitrary metadata and reject extra fields in verified 
   replay.frames[0].extra = 'private-marker'
   assert.throws(() => publicReplay(replay), /Frame mismatch/)
 })
+
+test('malformed private JSON cannot leak input or a private path to build logs', async t => {
+  const { spawnSync } = await import('node:child_process')
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'private-run-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'match.json')
+  writeFileSync(path, 'sensitive-marker')
+  const result = spawnSync(process.execPath, ['scripts/build.mjs',path], { encoding:'utf8' })
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/export refused/)
+  assert.ok(!result.stderr.includes('sensitive-marker') && !result.stderr.includes(dir))
+})

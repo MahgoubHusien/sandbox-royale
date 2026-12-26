@@ -17,7 +17,13 @@ const env = { PATH: process.env.PATH, ROYALE_OUTPUT: output }
 for (const key of ['CHROME', 'FPS', 'LANG', 'TMPDIR']) {
   if (process.env[key]) env[key] = process.env[key]
 }
-const run = (...args) => execFileSync(process.execPath, args, { env, stdio: 'inherit' })
+function run(...args) {
+  try {
+    execFileSync(process.execPath, args, { env, stdio: 'inherit' })
+  } catch {
+    process.exit(1)
+  }
+}
 run('scripts/build.mjs', input)
 run('scripts/movie.mjs')
 console.log('Review the HTML, JSON and video in', output)
