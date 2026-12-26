@@ -2,11 +2,24 @@ import { build } from 'esbuild'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { publicReplay } from '../cloud/export.mjs'
-import { play } from '../engine/index.mjs'
+import { createHash } from 'node:crypto'
+import { verify, play } from '../engine/index.mjs'
 
 const read = (p) => readFileSync(p, 'utf8')
 async function loadReplay(path) {
   if (!path) return publicReplay(await play({ seed: 317, count: 8 }))
+  // The reviewed public example contains no private fleet manifest. Only the
+  // exact checked-in export takes this path. Other cloud files need both logs.
+  if (path === '--pilot-replay') {
+    const raw = read(new URL('../examples/breakwater.json', import.meta.url))
+    const digest = createHash('sha256').update(raw).digest('hex')
+    if (digest !== '55db428a9047814c8e9e76213da097ca6f975165276e2727d1acce96fd678f90') {
+      throw Error('Bundled pilot export changed. Review it before rendering.')
+    }
+    const replay = JSON.parse(raw)
+    verify(replay)
+    return replay
+  }
   try {
     const input = JSON.parse(read(path))
     const workers = input.mode === 'cloud'

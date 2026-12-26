@@ -1,6 +1,6 @@
 # Run a cloud match
 
-**Experimental.** The four-worker trusted pilot has run on E2B and Modal. The hybrid pilot remains unverified. Start with the [four-worker counter](../docs/cloud.md). A failed plan or missing capability is a reason to stop. Never replace a cloud worker with a local bot.
+**Experimental.** Both the trusted pilot and a [four-agent hybrid match](../docs/pilot.md) completed on E2B and Modal. Start with the [four-worker counter](../docs/cloud.md). A failed plan or missing capability is a reason to stop. Never replace a cloud worker with a local bot.
 
 ## Four-fighter pilot
 

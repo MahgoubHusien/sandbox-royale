@@ -2,7 +2,7 @@
 
 Watch robots race for loot and fight inside a shrinking storm. Pick a robot to see what it knew, what it did and how the referee resolved the turn.
 
-The included match uses **eight scripted local bots**. The experimental [ComputeSDK driver](cloud/README.md) runs each strategy in its own remote sandbox. Live placement, isolation, generation and teardown still need a real cloud run.
+The [four-agent pilot](docs/pilot.md) ran on two E2B and two Modal sandboxes through ComputeSDK. Four AI-generated Python strategies made 160 decisions over 46 turns. Each fighter kept its own memory. The referee recorded the battle for offline playback.
 
 For the four-fighter rehearsal, run `node --test cloud/rehearsal.test.mjs` after setup. It executes trusted Python locally and checks persistent memory. The [operator guide](cloud/README.md) covers live runs and optional model advice.
 
@@ -12,8 +12,10 @@ Use Node.js 24 and npm. No API key is needed.
 
 ```sh
 npm ci --ignore-scripts
-npm run build
+npm run build -- --pilot-replay
 ```
+
+For eight scripted local bots instead, run `npm run build` without arguments.
 
 Open `dist/index.html` in a WebGL 2 browser. Press play to start from spawn. Select a robot to follow it, then open **Details** to inspect a decision. Switch to **Tactical** to see the board.
 
@@ -29,7 +31,7 @@ Choose 4, 8, 16 or 32 robots. The viewer also opens a match JSON directly. Verif
 
 ## Render a video
 
-With Chromium and FFmpeg installed, set `CHROME` to your browser executable. Run `npm run render -- --rehearsal` for four trusted Python fighters on the local machine. The video is labeled **Mock replay** because no remote provider participates.
+With Chromium and FFmpeg installed, set `CHROME` to your browser executable. Use `npm run render -- --pilot-replay` for the recorded hybrid match. Run `npm run render -- --rehearsal` for four trusted Python fighters on the local machine. The video is labeled **Mock replay** because no remote provider participates.
 
 For a completed cloud match, run `npm run render -- runs/<id>/match.json` with your private run ID. Keep the original fleet.json beside the match. The renderer checks both files, then writes a new folder under `artifacts/` with a standalone viewer, filtered replay and MP4. It never provisions compute. Review the outputs before sharing. The viewer disables saving imported JSON to avoid forwarding private metadata.
 
