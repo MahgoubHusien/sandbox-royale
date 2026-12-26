@@ -27,6 +27,12 @@ npm run build -- runs/example.json
 
 Choose 4, 8, 16 or 32 robots. The viewer also opens a match JSON directly. Verification rebuilds the game from its seed and decisions. It cannot authenticate a cloud recording.
 
+## Render a video
+
+With Chromium and FFmpeg installed, set `CHROME` to your browser executable. Run `npm run render -- --rehearsal` for four trusted Python fighters on the local machine. The video is labeled **Mock replay** because no remote provider participates.
+
+For a completed cloud match, run `npm run render -- runs/<id>/match.json` with your private run ID. Keep the original fleet.json beside the match. The renderer checks both files, then writes a new folder under `artifacts/` with a standalone viewer, filtered replay and MP4. It never provisions compute. Review the outputs before sharing. The viewer disables saving imported JSON to avoid forwarding private metadata.
+
 ## Development
 
 - `npm run verify` runs the tests, the [counter experiment](docs/cloud.md), 200 local matches, a demo build and Git privacy checks. Use a Git checkout with Python 3 on Linux or macOS.
