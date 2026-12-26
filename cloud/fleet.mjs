@@ -76,11 +76,14 @@ async function preview(api, request, diagnose) {
   }
 }
 
-async function quoteProvider(api, provider, count, ceiling, pilot, diagnose) {
-  const { p, diagnostic } = await preview(api, options(provider, ceiling), pilot && diagnose)
+async function quoteProvider(api, provider, count, ceiling, { pilot, diagnose, localCap }) {
+  const request = options(provider, localCap ? undefined : ceiling)
+  const { p, diagnostic } = await preview(api, request, pilot && diagnose && !localCap)
   if (p?.ok !== true) throw new PlanError(refusal(p?.reason))
   if (p.placement?.provider !== provider) throw new PlanError('Requested provider was not confirmed.')
-  if (p.placement.source === 'own-key' || (diagnostic && p.placement.source !== 'house')) throw new PlanError('Expected a managed placement.')
+  if (p.placement.source === 'own-key' || ((diagnostic || localCap) && p.placement.source !== 'house')) {
+    throw new PlanError('Expected a managed placement.')
+  }
   let perHour
   try {
     perHour = hourly(p.rate)
@@ -105,10 +108,12 @@ function quoteLabel({ placement, diagnostic }) {
   return mode + ' · $' + placement.perHour + '/hour per worker'
 }
 
-export async function plan(api, count, ceiling, pilot = false, diagnose = false) {
+export async function plan(api, count, ceiling, settings = {}) {
+  const { pilot, localCap } = settings
+  if (localCap && (!pilot || count !== 4 || ceiling !== 0.5)) throw new PlanError('Invalid local cap pilot.')
   if (![4, 8, 16, 32].includes(count)) throw Error('Invalid fleet size')
   const results = await Promise.allSettled(
-    providers.map(provider => quoteProvider(api, provider, count, ceiling, pilot, diagnose))
+    providers.map(provider => quoteProvider(api, provider, count, ceiling, settings))
   )
   if (results.some(r => r.status === 'rejected')) {
     const lines = results.map((r, i) => {
@@ -135,7 +140,8 @@ export async function plan(api, count, ceiling, pilot = false, diagnose = false)
       'Paid launch blocked. ComputeSDK rejected the capped request.'
     ].join('\n'))
   }
-  return { placements, ttlMs, atQuotedRatesUsd, worstComputeUsd: ceiling && ceiling * count / 4 }
+  return { placements, ttlMs, atQuotedRatesUsd, computeBudgetUsd: ceiling && ceiling * count / 4,
+    localCap: Boolean(localCap) }
 }
 
 // Wait for all in-flight work to settle before unwinding a failed setup.
@@ -218,7 +224,19 @@ export async function cleanup(api, worker, attempts = 4) {
   throw Error('Terminal status unconfirmed')
 }
 
-export function fleet({ api, workers, checkpoint, ceiling, signal, advise, turnMs = 6000 }) {
+export function fleet({ api, workers, checkpoint, ceiling, signal, advise, managedQuote, turnMs = 6000 }) {
+  const rates = new Map()
+  if (managedQuote) {
+    if (!managedQuote.localCap || ceiling !== 0.5 || workers.length !== 4 || managedQuote.ttlMs !== ttlMs) {
+      throw Error('Invalid managed pilot')
+    }
+    for (const provider of providers) {
+      const rate = managedQuote.placements.find(p => p.provider === provider)?.perHour
+      if (!Number.isFinite(rate) || rate < 0 || rate > ceiling ||
+          workers.filter(w => w.provider === provider).length !== 2) throw Error('Invalid managed rate')
+      rates.set(provider, rate)
+    }
+  }
   const started = performance.now()
   const elapsed = () => Math.round(performance.now() - started)
   const boxes = new Map()
@@ -252,7 +270,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, turnM
       const { id, label, provider } = worker
       worker.state = 'pending'
       checkpoint()
-      const box = await api.create({ ...options(provider, ceiling), label, idempotencyKey: label,
+      const box = await api.create({ ...options(provider, managedQuote ? undefined : ceiling), label, idempotencyKey: label,
         signal: AbortSignal.timeout(75_000) })
       worker.handle = box.instanceId
       checkpoint()
@@ -260,7 +278,8 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, turnM
       const meta = info.metadata
       if (!worker.handle || info.status !== 'running' || info.timeout !== ttlMs ||
           meta?.provider !== provider || meta.label !== label || meta.secrets?.length ||
-          hourly(meta.placement?.rate) > ceiling) throw Error('Placement, lifetime or price mismatch')
+          (managedQuote && meta.placement?.source !== 'house') ||
+          hourly(meta.placement?.rate) > (rates.get(provider) ?? ceiling)) throw Error('Placement, lifetime or price mismatch')
       if ((await box.runCommand('mkdir -m 700 /tmp/royale', { timeout: 5000 })).exitCode !== 0) {
         throw Error('Workspace setup failed')
       }
@@ -272,7 +291,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, turnM
       parse(await box.runCommand(decideCommand(obs, generated), { timeout: 5000 }), obs)
       worker.state = 'probed'
       checkpoint()
-    })
+    }, managedQuote ? 1 : 4) // Stop on rate drift before asking for another worker.
     if (new Set(workers.map(w => w.handle)).size !== workers.length) throw Error('Duplicate instance')
     await batches(workers, async worker => {
       checkTime()

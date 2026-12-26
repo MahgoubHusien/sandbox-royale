@@ -27,6 +27,8 @@ def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("stage", choices=["plan", "trusted", "hybrid"])
     parser.add_argument("--approve-cost", action="store_true")
+    parser.add_argument("--accept-local-cap", action="store_true",
+                        help="Check managed rates locally. Creation can incur charges before validation.")
     args = parser.parse_args()
     if args.stage != "plan" and not args.approve_cost:
         parser.error("paid stage requires --approve-cost")
@@ -41,6 +43,8 @@ def main():
     if args.stage == "hybrid":
         env["OPENAI_API_KEY"] = credential("OPENAI_API_KEY")
         command.extend(["--hybrid", "--approve-model"])
+    if args.accept_local_cap:
+        command.append("--accept-local-cap")
     if args.approve_cost:
         command.append("--approve-compute")
     return subprocess.call(command, cwd=ROOT, env=env)

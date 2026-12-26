@@ -43,8 +43,12 @@ async function main() {
   const [command, ...args] = process.argv.slice(2)
   const { values: opts } = parseArgs({ args, options: {
     count: string, seed: string, 'hourly-cap': string, 'run-id': string,
-    pilot: boolean, hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
+    'accept-local-cap': boolean, pilot: boolean, hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
   } })
+  const localCap = Boolean(opts['accept-local-cap'])
+  if (localCap && (!opts.pilot || !['plan','run'].includes(command))) {
+    return fail('Local price checks require a four-worker pilot.')
+  }
   if (command === 'assess') {
     const id = opts['run-id']
     if (!/^[0-9a-f-]{36}$/.test(id ?? '')) throw Error()
@@ -85,7 +89,10 @@ async function main() {
     : undefined
   let quote
   try {
-    quote = await plan(api, count, ceiling, Boolean(pilot), command === 'plan' && Boolean(pilot))
+    if (localCap) console.warn('Local price checks only. Creation can incur charges before validation.')
+    quote = await plan(api, count, ceiling, {
+      pilot: Boolean(pilot), diagnose: command === 'plan' && !localCap, localCap
+    })
   } catch (error) {
     if (error instanceof PlanError) return fail('Plan stopped before launch.\n' + error.message)
     throw error
@@ -106,7 +113,10 @@ async function main() {
   const controller = new AbortController()
   for (const event of ['SIGINT','SIGTERM']) process.once(event, () => controller.abort())
   checkpoint()
-  const driver = fleet({ api, workers, checkpoint, ceiling, advise: inference?.advise, signal: controller.signal })
+  const driver = fleet({
+    api, workers, checkpoint, ceiling, advise: inference?.advise, signal: controller.signal,
+    managedQuote: localCap ? quote : undefined
+  })
   let replay, clean
   try {
     await driver.prepare(inference?.strategy)

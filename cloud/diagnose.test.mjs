@@ -16,7 +16,7 @@ test('preview can isolate a field without accepting a relaxed quote', async () =
     if (options.minLifetimeMs) throw Object.assign(Error('private-marker'),{status:400})
     return {ok:true}
   } }
-  await assert.rejects(plan(api,4,0.5,true,true), error => {
+  await assert.rejects(plan(api,4,0.5,{pilot:true,diagnose:true}), error => {
     assert.match(error.message,/e2b · HTTP 400 .*without minLifetimeMs/)
     assert.match(error.message,/modal · HTTP 400 .*without minLifetimeMs/)
     assert.doesNotMatch(error.message,/private-marker/)
@@ -25,7 +25,7 @@ test('preview can isolate a field without accepting a relaxed quote', async () =
   assert.equal(calls.length,6)
   assert.ok(calls.every(o => o.maxPrice.usd === 0.5 && o.timeout === 900000 && o.only.length === 1))
   calls.length = 0
-  await assert.rejects(plan(api,4,0.5,true), /HTTP 400/)
+  await assert.rejects(plan(api,4,0.5,{pilot:true}), /HTTP 400/)
   assert.equal(calls.length,2)
 })
 
@@ -34,7 +34,7 @@ test('no additional probes for billing, permissions, quota or capacity failures'
     [403,'forbidden'],[429,'rate_limited'],[400,'dry_run_unsupported']]) {
     let calls = 0
     const api = { async plan() { calls++; throw Object.assign(Error(),{status,code}) } }
-    await assert.rejects(plan(api,4,0.5,true,true))
+    await assert.rejects(plan(api,4,0.5,{pilot:true,diagnose:true}))
     assert.equal(calls,2)
   }
 })
@@ -48,7 +48,7 @@ test('installed ComputeSDK serializes every comparison as a capped dry run', asy
   const requests = []
   const { platform } = await import('computesdk')
   const api = platform({apiKey:'test'}).instances
-  await assert.rejects(plan(api,4,0.5,true,true), /HTTP 400 · mentions orderType/)
+  await assert.rejects(plan(api,4,0.5,{pilot:true,diagnose:true}), /HTTP 400 · mentions orderType/)
   assert.equal(requests.length,8)
   for (const body of requests) {
     assert.equal(body.dryRun,true)
@@ -71,7 +71,7 @@ test('a managed price comparison never authorizes paid creation', async t => {
   })
   const { platform } = await import('computesdk')
   const api = platform({apiKey:'test'}).instances
-  await assert.rejects(plan(api,4,0.5,true,true), error => {
+  await assert.rejects(plan(api,4,0.5,{pilot:true,diagnose:true}), error => {
     assert.match(error.message,/Preview without maxPrice/)
     assert.match(error.message,/\$0\.2000\nPaid launch blocked/)
     assert.doesNotMatch(error.message,/private-marker/)
@@ -87,7 +87,7 @@ test('a managed price comparison never authorizes paid creation', async t => {
     assert.ok(!('maxPrice' in second))
   }
   requests.length = 0
-  await assert.rejects(plan(api,4,0.5,true), /HTTP 400/)
+  await assert.rejects(plan(api,4,0.5,{pilot:true}), /HTTP 400/)
   assert.equal(requests.length,2)
   assert.ok(requests.every(body => body.maxPrice.usd === 0.5))
 })
@@ -106,6 +106,6 @@ test('managed comparisons retain placement, rate and aggregate funds checks', as
       return {ok:true,placement:{provider:only[0],source:'house'},
         rate:{usd:0.2,per:'hour'},requiredHoldUsd:0.05,creditBalanceUsd:1,...(only[0] === 'e2b' ? override : {})}
     }}
-    await assert.rejects(plan(api,4,0.5,true,true),reason)
+    await assert.rejects(plan(api,4,0.5,{pilot:true,diagnose:true}),reason)
   }
 })

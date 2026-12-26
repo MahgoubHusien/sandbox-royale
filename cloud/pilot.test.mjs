@@ -7,7 +7,7 @@ test('pilot rejects unknown and excessive holds before provisioning', () => {
   assert.equal(pilotPlan(false).calls, 0)
   assert.ok(plan.modelEstimate < 0.30)
   const quote = {
-    ttlMs: 900000, worstComputeUsd: 0.5,
+    ttlMs: 900000, computeBudgetUsd: 0.5,
     placements: ['e2b','modal'].map(provider => ({provider,quantity:2,holdEachUsd:0.12}))
   }
   checkPilotQuote(quote, plan)
@@ -79,13 +79,13 @@ import { plan } from './fleet.mjs'
 test('combined placement costs fit one balance and remain private', async () => {
   const response = {ok:true,rate:{usd:0.4,per:'hour'},creditBalanceUsd:0.49,requiredHoldUsd:0.11}
   const api = { async plan({only}) { return {...response, placement:{provider:only[0]}} } }
-  const quote = await plan(api,4,0.5,true)
+  const quote = await plan(api,4,0.5,{pilot:true})
   assert.ok(!JSON.stringify(quote).includes('0.49'))
   response.estimatedCostUsd = 0.25
-  await assert.rejects(plan(api,4,0.5,true),/funds/)
+  await assert.rejects(plan(api,4,0.5,{pilot:true}),/funds/)
   response.estimatedCostUsd = 0.10
   response.creditBalanceUsd = 0.2
-  await assert.rejects(plan(api,4,0.5,true),/funds/)
+  await assert.rejects(plan(api,4,0.5,{pilot:true}),/funds/)
 })
 
 test('preview names both provider outcomes without echoing arbitrary SDK values', async () => {
@@ -93,14 +93,14 @@ test('preview names both provider outcomes without echoing arbitrary SDK values'
     if (only[0] === 'e2b') throw Object.assign(Error('private-marker'), { status:401 })
     return { ok:false, reason:'no_market_capacity', debug:'private-marker' }
   } }
-  await assert.rejects(plan(api,4,0.5,true), error => {
+  await assert.rejects(plan(api,4,0.5,{pilot:true}), error => {
     assert.match(error.message,/e2b · Authentication rejected/)
     assert.match(error.message,/modal · No market capacity/)
     assert.doesNotMatch(error.message,/private-marker/)
     return true
   })
   api.plan = async () => ({ ok:false, reason:'private-marker' })
-  await assert.rejects(plan(api,4,0.5,true), error => !error.message.includes('private-marker'))
+  await assert.rejects(plan(api,4,0.5,{pilot:true}), error => !error.message.includes('private-marker'))
 })
 
 test('actual SDK sends two dry runs and CLI explains missing holds without logging balances', () => {
@@ -124,4 +124,17 @@ test('actual SDK sends two dry runs and CLI explains missing holds without loggi
   assert.match(result.stderr,/e2b · Missing or invalid credit hold/)
   assert.match(result.stderr,/modal · Quote accepted/)
   assert.doesNotMatch(result.stdout + result.stderr,/private-marker|17\.12345|fixture/)
+})
+
+test('local rate checks cannot replace launch approval or expand beyond the pilot', () => {
+  const env = { PATH:process.env.PATH, COMPUTE_API_KEY:'fixture' }
+  const flag = '--accept-local-cap'
+  const result = spawnSync('python3',['scripts/pilot.py','trusted',flag],{env,encoding:'utf8'})
+  assert.match(result.stderr,/requires --approve-cost/)
+  for (const extra of [[],['--pilot']]) {
+    const run = spawnSync(process.execPath,['cloud/cli.mjs','run',flag,'--hourly-cap','0.5',...extra],
+      {env,encoding:'utf8'})
+    assert.equal(run.status,1)
+    assert.match(run.stderr,extra.length ? /Missing approval/ : /four-worker pilot/)
+  }
 })

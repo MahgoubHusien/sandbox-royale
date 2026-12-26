@@ -211,3 +211,45 @@ test('a terminal record for a different owner cannot confirm cleanup', async () 
   assert.equal(await driver.close(),false)
   assert.ok(driver.lifecycle.some(e => e.type === 'unresolved'))
 })
+
+test('local pilot checks fresh house rates and stops creating on drift', async () => {
+  for (const mismatch of ['none', 'price', 'source']) {
+    const { api, workers, live } = mock()
+    const settings = { pilot: true, localCap: true }
+    const checkRequest = request => {
+      assert.equal(request.byok, 'off')
+      assert.equal(request.timeout, 900000)
+      assert.equal(request.only.length, 1)
+      assert.equal(request.size, 'small')
+      assert.ok(!('maxPrice' in request) && !('orderType' in request))
+    }
+    api.plan = async request => {
+      checkRequest(request)
+      return { ok: true, placement: { provider: request.only[0], source: 'house' },
+        rate: { usd: 0.25, per: 'hour' }, requiredHoldUsd: 0.07, creditBalanceUsd: 1 }
+    }
+    await assert.rejects(plan(api, 8, 0.5, settings), /Invalid local cap/)
+    const managedQuote = await plan(api, 4, 0.5, settings)
+    const driver = fleet({ api, workers, checkpoint() {}, ceiling: 0.5, managedQuote })
+    const create = api.create
+    let attempts = 0
+    api.create = async request => {
+      checkRequest(request)
+      const second = ++attempts === 2
+      const box = await create(request)
+      const info = box.getInfo
+      box.getInfo = async () => {
+        const result = await info()
+        result.metadata.placement.source = second && mismatch === 'source' ? 'market' : 'house'
+        if (second && mismatch === 'price') result.metadata.placement.rate = { usd: 0.26, per: 'hour' }
+        return result
+      }
+      return box
+    }
+    if (mismatch === 'none') await driver.prepare()
+    else await assert.rejects(driver.prepare(), /mismatch/)
+    assert.equal(attempts, mismatch === 'none' ? 4 : 2)
+    assert.equal(await driver.close(), true)
+    assert.equal(live.size, 0)
+  }
+})

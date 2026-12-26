@@ -16,8 +16,8 @@ export function pilotPlan(hybrid) {
 }
 
 export function checkPilotQuote(quote, plan) {
-  if (quote.ttlMs !== 900000 || !Number.isFinite(quote.worstComputeUsd) ||
-      quote.worstComputeUsd > plan.computeAllowance || quote.placements.length !== 2) {
+  if (quote.ttlMs !== 900000 || !Number.isFinite(quote.computeBudgetUsd) ||
+      quote.computeBudgetUsd > plan.computeAllowance || quote.placements.length !== 2) {
     throw Error('Unexpected compute quote')
   }
   let holds = 0

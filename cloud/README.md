@@ -10,6 +10,10 @@ Use a trusted checkout with Node 24, Python 3 and `npm ci --ignore-scripts`. Run
 2. Run `python3 scripts/pilot.py trusted --approve-cost` to test four handwritten Python fighters. Check the report, actual charges and teardown in the provider dashboard.
 3. Once isolation is confirmed, run `python3 scripts/pilot.py hybrid --approve-cost` for a separate match using direct OpenAI inference. It also needs an OpenAI key. Do not proceed after an unresolved or degraded run.
 
+If ComputeSDK rejects `maxPrice` and the comparison returns managed rates, you can add `--accept-local-cap` to a pilot command. Try `python3 scripts/pilot.py plan --accept-local-cap` first. Paid runs still require `--approve-cost`.
+
+This option sends no server price limit. Each run checks fresh managed quotes, holds and balance. Workers start one at a time. A higher rate or unexpected placement stops setup and triggers cleanup. Charges can accrue before that check. Leave the option off if you require a server price limit.
+
 Each paid invocation requests 15 minutes per sandbox and checks a combined $0.50 compute allowance before creating workers. The hybrid stage allows four strategy calls and up to 28 stance calls. Its $0.30 model allowance assumes GPT-5.4 mini at $0.75 per million input tokens and $4.50 per million output tokens. Requests are limited to 8 KiB each with a 256-token overhead estimate. Confirm current rates before use.
 
 These are per-run checks. They cannot cap the account bill, taxes, top-ups, provider overruns or repeated launches. Set provider spending controls separately. Keep private run IDs for cleanup. Build the replay only after checking the report with `npm run build -- runs/<id>/match.json`, replacing the placeholder with the run ID.
