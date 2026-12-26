@@ -56,7 +56,7 @@ async function main() {
   }
   const localCap = Boolean(opts['accept-local-cap'])
   if (localCap && (!opts.pilot || !['plan','run'].includes(command))) {
-    return fail('Local price checks require a four-worker pilot.')
+    return fail('Local price checks require a four- or eight-worker pilot.')
   }
   if (command === 'assess') {
     const id = opts['run-id']
@@ -81,8 +81,11 @@ async function main() {
       (ceiling !== undefined && (!Number.isFinite(ceiling) || ceiling <= 0))) {
     return fail('Check command, count, seed or hourly cap in cloud/README.md')
   }
-  const pilot = opts.pilot ? pilotPlan(opts.hybrid) : null
-  if (pilot && (count !== pilot.count || ceiling !== pilot.hourlyCap || (opts.generated && !opts.hybrid))) {
+  if (opts.pilot && (![4, 8].includes(count) || (isolation && count !== 4))) {
+    return fail('Pilot count must be 4 or 8. Isolation requires 4.')
+  }
+  const pilot = opts.pilot ? pilotPlan(opts.hybrid, count) : null
+  if (pilot && (ceiling !== pilot.hourlyCap || (opts.generated && !opts.hybrid))) {
     return fail('Invalid pilot configuration')
   }
   const model = pilot?.model ?? process.env.ROYALE_MODEL
@@ -93,7 +96,7 @@ async function main() {
   const config = pilot
     ? {
         model, key: process.env.OPENAI_API_KEY, gateway: 'openai',
-        request: pilotTransport(), strategyTokens: pilot.strategyTokens
+        request: pilotTransport(fetch, pilot.count), strategyTokens: pilot.strategyTokens
       }
     : undefined
   const inference = command === 'run' && opts.generated

@@ -2,7 +2,7 @@
 
 **Experimental.** Both the trusted pilot and a [four-agent hybrid match](../docs/pilot.md) completed on E2B and Modal. Start with the [four-worker counter](../docs/cloud.md). A failed plan or missing capability is a reason to stop. Never replace a cloud worker with a local bot.
 
-## Four-fighter pilot
+## Four-fighter pilot (default)
 
 Use a trusted checkout with Node 24, Python 3 and `npm ci --ignore-scripts`. Run each stage separately from the repository root. The launcher reads credentials from an operator secret manager via environment variables or prompts privately in a terminal. Never put keys in command arguments, chat or Git.
 
@@ -18,6 +18,19 @@ If ComputeSDK rejects `maxPrice` and the comparison returns managed rates, you c
 This option sends no server price limit. Each run checks fresh managed quotes, holds and balance. Workers start one at a time. A higher rate or unexpected placement stops setup and triggers cleanup. Charges can accrue before that check. Leave the option off if you require a server price limit.
 
 Each paid invocation requests 15 minutes per sandbox and checks a combined $0.50 compute allowance before creating workers. The hybrid pilot allows four strategy calls of up to 4,096 completion tokens each and up to 28 stance calls of 64 tokens each. An incomplete strategy stops setup. Failure labels exclude response bodies and generated code. No automatic retries. Its $0.30 model allowance assumes GPT-5.4 mini at $0.75 per million input tokens and $4.50 per million output tokens. Requests are limited to 8 KiB each with a 256-token overhead estimate. Confirm current rates before use.
+
+## Eight-fighter pilot
+
+After a clean four-worker hybrid match, confirm the last run is closed and check remaining credits. Preview the new quotes first.
+
+```sh
+python3 scripts/pilot.py plan --count 8 --accept-local-cap
+python3 scripts/pilot.py hybrid --count 8 --approve-cost --accept-local-cap --supply-bwrap
+```
+
+The paid command repeats the quote checks and requests four workers each on E2B and Modal. Each worker gets 15 minutes from creation. The controller allows $1.00 for compute and $0.60 for up to eight generation and 56 advice requests. Local checks cannot stop charges before placement validation. The separate isolation test still probes just one worker per provider.
+
+Eliminations start background cleanup. The controller waits for confirmations at shutdown. Compare `maxTeardownMs` and `finalCleanupWaitMs`, then check all eight handles were destroyed. A timeout or an ownership mismatch leaves the run unresolved.
 
 These are per-run checks. They cannot cap the account bill, taxes, top-ups, provider overruns or repeated launches. Set provider spending controls separately. Keep private run IDs for cleanup. Build the replay only after checking the report with `npm run build -- runs/<id>/match.json`, replacing the placeholder with the run ID.
 

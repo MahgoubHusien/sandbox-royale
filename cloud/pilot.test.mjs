@@ -17,9 +17,9 @@ test('pilot rejects unknown and excessive holds before provisioning', () => {
   }
 })
 
-test('pilot allows only bounded direct requests and never refunds a lost response', async () => {
+for (const count of [4, 8]) test(`pilot with ${count} workers charges each bounded request even on timeout`, async () => {
   let calls = 0
-  const send = pilotTransport(async () => { calls++; throw Error('lost') })
+  const send = pilotTransport(async () => { calls++; throw Error('lost') }, count)
   const url = 'https://api.openai.com/v1/chat/completions'
   const options = (limit, extra = {}) => ({ redirect:'error', body:JSON.stringify({
     model:pilotPlan(true).model, max_completion_tokens:limit,...extra
@@ -27,11 +27,11 @@ test('pilot allows only bounded direct requests and never refunds a lost respons
   await assert.rejects(send(url,options(64,{messages:'x'.repeat(8192)})),/Invalid/)
   await assert.rejects(send(url,options(64,{model:'other'})),/Invalid/)
   await assert.rejects(send('https://example.com',options(64)),/Invalid/)
-  for (const [cap,n] of [[4096,4],[64,28]]) {
+  for (const [cap,n] of [[4096,count],[64,7 * count]]) {
     for (let i=0;i<n;i++) await assert.rejects(send(url,options(cap)),/lost/)
     await assert.rejects(send(url,options(cap)),/exhausted/)
   }
-  assert.equal(calls,32)
+  assert.equal(calls,8 * count)
 })
 
 import { spawnSync } from 'node:child_process'
@@ -64,12 +64,13 @@ def inspect(executable,command,env):
     assert executable == command[0] == 'node'
     assert os.path.isfile(command[1])
     assert '--accept-local-cap' in command
+    assert command[command.index('--count') + 1] == '8'
     assert command[2] == 'plan' and '--hybrid' in command
     assert '--approve-compute' not in command and '--approve-model' not in command
     assert set(env) == {'PATH','COMPUTE_API_KEY'}
     return 0
 os.execvpe = inspect
-sys.argv = ['scripts/pilot.py','plan','--accept-local-cap']
+sys.argv = ['scripts/pilot.py','plan','--accept-local-cap','--count','8']
 runpy.run_path(sys.argv[0],run_name='__main__')
 `
   const result = spawnSync('python3',['-c',script],{ encoding:'utf8',
@@ -138,6 +139,49 @@ test('local rate checks cannot replace launch approval or expand beyond the pilo
     const run = spawnSync(process.execPath,['cloud/cli.mjs','run',flag,'--hourly-cap','0.5',...extra],
       {env,encoding:'utf8'})
     assert.equal(run.status,1)
-    assert.match(run.stderr,extra.length ? /Missing approval/ : /four-worker pilot/)
+    assert.match(run.stderr,extra.length ? /Missing approval/ : /four- or eight-worker pilot/)
+  }
+})
+
+test('eight workers double the fixed allowances and require four placements per provider', () => {
+  const base = pilotPlan(true)
+  const large = pilotPlan(true, 8)
+  assert.equal(base.count, 4)
+  assert.equal(base.computeAllowance, 0.5)
+  assert.equal(base.modelAllowance, 0.30)
+  assert.equal(large.calls, 64)
+  assert.equal(large.computeAllowance, 1)
+  assert.equal(large.modelAllowance, 0.60)
+  assert.equal(large.modelEstimate, 2 * base.modelEstimate)
+  assert.equal(pilotPlan(false, 8).calls, 0)
+  const quote = {
+    ttlMs: 900000, computeBudgetUsd: 1,
+    placements: ['e2b','modal'].map(provider => ({ provider, quantity: 4, holdEachUsd: 0.125 }))
+  }
+  checkPilotQuote(quote, large)
+  assert.throws(() => checkPilotQuote(quote, base))
+  assert.throws(() => checkPilotQuote({...quote, computeBudgetUsd: 1.01}, large))
+  quote.placements[0].quantity = 2
+  assert.throws(() => checkPilotQuote(quote, large))
+  quote.placements[0].quantity = 4
+  quote.placements[0].holdEachUsd = 0.126
+  assert.throws(() => checkPilotQuote(quote, large))
+  for (const count of [0, 2, 6, 16, 32]) {
+    assert.throws(() => pilotPlan(true, count))
+    assert.throws(() => pilotTransport(fetch, count))
+  }
+})
+
+test('both entry points reject unsupported pilot sizes and retain approvals', () => {
+  for (const [count, stage] of [['8','isolation'], ['16','hybrid'], ['8','hybrid']]) {
+    const valid = count === '8' && stage === 'hybrid'
+    const args = ['--count', count]
+    const result = spawnSync('python3', ['scripts/pilot.py',stage,...args],
+      {env:{PATH:process.env.PATH},encoding:'utf8'})
+    assert.match(result.stderr, valid ? /requires --approve-cost/ : /--count/)
+    const run = spawnSync(process.execPath, ['cloud/cli.mjs','run','--pilot','--hourly-cap','0.5',
+      stage === 'isolation' ? '--isolation-only' : '--hybrid',...args],
+      {env:{COMPUTE_API_KEY:'fixture'},encoding:'utf8'})
+    assert.match(run.stderr, valid ? /Missing approval/ : /Pilot count/)
   }
 })

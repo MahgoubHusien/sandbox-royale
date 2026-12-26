@@ -1,19 +1,24 @@
 // Fixed, single-match pilot. All prices are planning assumptions, never invoices.
 const model = 'gpt-5.4-mini'
-const count = 4
 const hourlyCap = 0.5
-const modelAllowance = 0.30
 const strategyTokens = 4096
 const inputBytes = 8192
 const overheadTokens = 256
 
-export function pilotPlan(hybrid) {
+function checkCount(count) {
+  if (![4, 8].includes(count)) throw Error('Invalid pilot count')
+}
+
+export function pilotPlan(hybrid, count = 4) {
+  checkCount(count)
+  const computeAllowance = count * hourlyCap / 4
+  const modelAllowance = count * 0.075
   const calls = hybrid ? 8 * count : 0
   const input = calls * (inputBytes + overheadTokens)
   const output = hybrid ? count * (strategyTokens + 7 * 64) : 0
   const modelEstimate = (input * 0.75 + output * 4.50) / 1e6
   if (modelEstimate > modelAllowance) throw Error('Pilot inference exceeds allowance')
-  return { count, model, hourlyCap, calls, strategyTokens, modelEstimate, modelAllowance, computeAllowance: 0.50 }
+  return { count, model, hourlyCap, calls, strategyTokens, modelEstimate, modelAllowance, computeAllowance }
 }
 
 export function checkPilotQuote(quote, plan) {
@@ -24,7 +29,7 @@ export function checkPilotQuote(quote, plan) {
   let holds = 0
   for (const placement of quote.placements) {
     const hold = placement.holdEachUsd
-    if (!Number.isFinite(hold) || hold < 0 || placement.quantity !== count / 2) {
+    if (!Number.isFinite(hold) || hold < 0 || placement.quantity !== plan.count / 2) {
       throw Error('Missing or invalid credit hold')
     }
     holds += hold * placement.quantity
@@ -33,7 +38,8 @@ export function checkPilotQuote(quote, plan) {
 }
 
 // Charge a slot before dispatch. An ambiguous timeout can still be billable.
-export function pilotTransport(send = fetch) {
+export function pilotTransport(send = fetch, count = 4) {
+  checkCount(count)
   let generations = 0
   let advice = 0
   return async (url, options) => {

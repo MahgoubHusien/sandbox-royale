@@ -228,7 +228,7 @@ test('local pilot checks fresh house rates and stops creating on drift', async (
       return { ok: true, placement: { provider: request.only[0], source: 'house' },
         rate: { usd: 0.25, per: 'hour' }, requiredHoldUsd: 0.07, creditBalanceUsd: 1 }
     }
-    await assert.rejects(plan(api, 8, 0.5, settings), /Invalid local cap/)
+    await assert.rejects(plan(api, 16, 0.5, settings), /Invalid local cap/)
     const managedQuote = await plan(api, 4, 0.5, settings)
     const driver = fleet({ api, workers, checkpoint() {}, ceiling: 0.5, managedQuote })
     const create = api.create
@@ -399,4 +399,65 @@ test('stalled lookups free their slots and late replies cannot trigger deletion'
   await sleep(5)
   assert.ok(workers.slice(0,4).every(w => w.state === 'unresolved'))
   assert.ok(handles.every(id => !live.get(id).gone))
+})
+
+test('eight-agent managed hybrid mock runs through verification and shutdown', async () => {
+  const { broker } = await import('./generate.mjs')
+  const { pilotPlan, checkPilotQuote, pilotTransport } = await import('./pilot.mjs')
+  const { assess } = await import('./evidence.mjs')
+  const { createHash } = await import('node:crypto')
+  const { api, workers, live } = mock(8)
+  const settings = { pilot:true, localCap:true }
+  const pilot = pilotPlan(true,8)
+  const rates = { e2b:0.0828, modal:0.11898 }
+  let balance = 0.15
+  api.plan = async ({only:[provider]}) => ({
+    ok:true, placement:{provider,source:'house'}, rate:{usd:rates[provider],per:'hour'},
+    requiredHoldUsd:rates[provider]/4, creditBalanceUsd:balance
+  })
+  await assert.rejects(plan(api,8,0.5,settings), /Insufficient available funds/)
+  balance = 1
+  const managedQuote = await plan(api,8,0.5,settings)
+  checkPilotQuote(managedQuote,pilot)
+  assert.equal(managedQuote.atQuotedRatesUsd.toFixed(5),'0.20178')
+  const config = {api, workers, checkpoint() {}, ceiling:0.5}
+  assert.throws(() => fleet({...config,managedQuote:{...managedQuote,
+    placements:managedQuote.placements.map(p => ({...p,quantity:2}))}}),/Invalid managed rate/)
+  const create = api.create
+  api.create = async opts => {
+    const box = await create(opts)
+    const info = box.getInfo
+    box.getInfo = async () => {
+      const status = await info()
+      status.metadata.placement = {source:'house',rate:{usd:rates[opts.only[0]],per:'hour'}}
+      return status
+    }
+    return box
+  }
+  let generations = 0
+  const inference = broker({
+    ids:workers.map(w => w.id), hybrid:true, model:pilot.model, key:'fixture',
+    strategyTokens:pilot.strategyTokens,
+    request:pilotTransport(async (_,opts) => {
+      const content = JSON.parse(opts.body).max_completion_tokens === 64
+        ? 'loot' : 'def decide(state,memory): pass # fixture ' + ++generations
+      return Response.json({choices:[{finish_reason:'stop',message:{content}}]})
+    },8)
+  })
+  const driver = fleet({...config, managedQuote, advise:inference.advise})
+  await driver.prepare(inference.strategy)
+  const replay = await play({mode:'mock', count:8, seed:317, driver})
+  const clean = await driver.close()
+  assert.ok(clean)
+  assert.equal(live.size,0)
+  Object.assign(replay,{lifecycle:driver.lifecycle, execution:driver.execution, model:pilot.model,
+    hybrid:true, cleanupConfirmed:clean, inference:inference.records, recoveries:driver.recoveries})
+  const digest = createHash('sha256').update(JSON.stringify(replay)).digest('hex')
+  for (const worker of workers) worker.replayDigest = digest
+  const report = assess(replay,workers)
+  assert.deepEqual(report.issues,['requires-cloud-mode'])
+  assert.deepEqual(report.metrics.placements,{e2b:4,modal:4})
+  assert.equal(report.metrics.destroyed,8)
+  assert.equal(report.metrics.distinctStrategies,8)
+  assert.ok(report.metrics.modelRequests > 8 && report.metrics.modelRequests <= 64)
 })

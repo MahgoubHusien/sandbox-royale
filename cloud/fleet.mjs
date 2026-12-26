@@ -110,7 +110,7 @@ function quoteLabel({ placement, diagnostic }) {
 
 export async function plan(api, count, ceiling, settings = {}) {
   const { pilot, localCap } = settings
-  if (localCap && (!pilot || count !== 4 || ceiling !== 0.5)) throw new PlanError('Invalid local cap pilot.')
+  if (localCap && (!pilot || ![4, 8].includes(count) || ceiling !== 0.5)) throw new PlanError('Invalid local cap pilot.')
   if (![4, 8, 16, 32].includes(count)) throw Error('Invalid fleet size')
   const results = await Promise.allSettled(
     providers.map(provider => quoteProvider(api, provider, count, ceiling, settings))
@@ -130,13 +130,13 @@ export async function plan(api, count, ceiling, settings = {}) {
       sum + Math.max(p.holdEachUsd, p.estimateEachUsd) * p.quantity, 0)
     if (!Number.isFinite(reserved) || reserved > count * ceiling / 4)
       throw new PlanError('Combined quote or hold exceeds the pilot funds limit.')
-    if (reserved > available) throw new PlanError('Insufficient available funds for all four workers.')
+    if (reserved > available) throw new PlanError('Insufficient available funds for the full fleet.')
   }
   const atQuotedRatesUsd = placements.reduce((sum, p) => sum + p.perHour * p.quantity / 4, 0)
   if (results.some(r => r.value.diagnostic)) {
     throw new PlanError([
       ...results.map(r => r.value.placement.provider + ' · ' + quoteLabel(r.value)),
-      'Four workers for 15 minutes at quoted rates: $' + atQuotedRatesUsd.toFixed(4),
+      count + ' workers for 15 minutes at quoted rates: $' + atQuotedRatesUsd.toFixed(4),
       'Paid launch blocked. ComputeSDK rejected the capped request.'
     ].join('\n'))
   }
@@ -241,13 +241,15 @@ export async function cleanup(api, worker, attempts = 4, timeoutMs = 60_000) {
 export function fleet({ api, workers, checkpoint, ceiling, signal, advise, managedQuote, bubblewrap, turnMs = 6000, cleanupMs = 60_000 }) {
   const rates = new Map()
   if (managedQuote) {
-    if (!managedQuote.localCap || ceiling !== 0.5 || workers.length !== 4 || managedQuote.ttlMs !== ttlMs) {
+    if (!managedQuote.localCap || ceiling !== 0.5 || ![4, 8].includes(workers.length) || managedQuote.ttlMs !== ttlMs) {
       throw Error('Invalid managed pilot')
     }
     for (const provider of providers) {
-      const rate = managedQuote.placements.find(p => p.provider === provider)?.perHour
+      const placement = managedQuote.placements.find(p => p.provider === provider)
+      const rate = placement?.perHour
       if (!Number.isFinite(rate) || rate < 0 || rate > ceiling ||
-          workers.filter(w => w.provider === provider).length !== 2) throw Error('Invalid managed rate')
+          placement.quantity !== workers.length / 2 ||
+          workers.filter(w => w.provider === provider).length !== placement.quantity) throw Error('Invalid managed rate')
       rates.set(provider, rate)
     }
   }

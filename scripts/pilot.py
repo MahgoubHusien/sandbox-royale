@@ -1,4 +1,4 @@
-"""Launch one four-worker experiment from an interactive, trusted checkout."""
+"""Launch one four- or eight-worker experiment from an interactive, trusted checkout."""
 import argparse
 import getpass
 import os
@@ -25,12 +25,16 @@ def credential(name):
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("stage", choices=["plan", "trusted", "isolation", "hybrid"])
+    parser.add_argument("--count", choices=["4", "8"], default="4",
+                        help="Default 4. With 8, allow $1.00 compute and $0.60 for hybrid model calls.")
     parser.add_argument("--approve-cost", action="store_true")
     parser.add_argument("--accept-local-cap", action="store_true",
                         help="Check managed rates locally. Creation can incur charges before validation.")
     parser.add_argument("--supply-bwrap", action="store_true",
                         help="Supply a verified Debian amd64 Bubblewrap package to restricted workers.")
     args = parser.parse_args()
+    if args.stage == "isolation" and args.count != "4":
+        parser.error("isolation requires --count 4")
     if args.supply_bwrap and args.stage not in ("isolation", "hybrid"):
         parser.error("--supply-bwrap requires isolation or hybrid")
     if args.stage != "plan" and not args.approve_cost:
@@ -40,7 +44,7 @@ def main():
     env = {"PATH": os.environ["PATH"]}
     env["COMPUTE_API_KEY"] = credential("COMPUTE_API_KEY")
     mode = "plan" if args.stage == "plan" else "run"
-    command = ["node", "cloud/cli.mjs", mode, "--pilot", "--hourly-cap", "0.5", "--seed", "317"]
+    command = ["node", "cloud/cli.mjs", mode, "--pilot", "--count", args.count, "--hourly-cap", "0.5", "--seed", "317"]
     if args.stage == "plan":
         command.append("--hybrid")
     if args.stage == "isolation":
