@@ -1,12 +1,32 @@
-# Breakwater · four-agent pilot
+# Breakwater match records
+
+## Eight agents
+
+Run `npm run build -- --eight-replay` and open `dist/index.html`. Select **View timeline** to inspect the [recorded sandbox events](../examples/breakwater-8.json). Nova eliminated Bolt, Pearl and Ghost, winning on turn 48 with 40 HP.
+
+| Controller measurement | Result |
+| --- | --- |
+| Workers | 4 E2B, 4 Modal |
+| Model requests | 8 strategy generations, 25 tactical advice requests |
+| Decisions | 251 accepted, 0 failures, 0 recoveries |
+| Decision time, nearest rank | Median 225 ms, p95 379 ms, maximum 3,473 ms |
+| All workers ready | 48.913 s from start |
+| Last cleanup dispatched | 73.443 s from start |
+| All eight confirmed destroyed | 107.614 s from start |
+
+Four decisions exceeded one second. All four occurred in turns 1 and 2, across both providers. The remaining turns peaked at 526 ms. The recording does not explain the initial delay.
+
+The controller began closing Flint's sandbox on turn 29. The match reached turn 48 before confirmation arrived 36.527 seconds later. Overlapping cleanup kept play moving. Shutdown still waited 34.171 seconds after the last dispatch. These operations overlap, so adding their durations would overstate the total wait.
+
+## Four-agent pilot
 
 Run `npm run build -- --pilot-replay` after installation and open `dist/index.html`. The [filtered replay](../examples/breakwater.json) contains the game and selected controller events. The build checks the reviewed file and replays the recorded decisions. No provider accounts are needed.
 
-## What happened
+### What happened
 
 On turn 34, Ghost and Nova knocked each other out. The referee had locked both attacks before applying damage. On turn 46, Viper died in the storm. Atlas won with 66 HP and zero eliminations.
 
-## What the controller reported
+### What the controller reported
 
 | Measurement | Result |
 | --- | --- |
