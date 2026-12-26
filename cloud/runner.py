@@ -81,7 +81,28 @@ def run(state, generated, recover=False):
     print(json.dumps({"id": saved["id"], "turn": state["turn"], "action": action, "recovered": recovered}, allow_nan=False))
 
 
+def preflight(state):
+    # Only the controller's baseline goes through this diagnostic path.
+    for tool in ("bwrap", "prlimit", "python3"):
+        if not os.access("/usr/bin/" + tool, os.X_OK):
+            print("missing-" + tool)
+            return
+    try:
+        run(state, True)
+    except subprocess.TimeoutExpired:
+        print("child-timeout")
+    except PermissionError:
+        print("permission-denied")
+    except subprocess.CalledProcessError:
+        print("child-failed")
+    except (ValueError, TypeError):
+        print("invalid-output")
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "preflight":
+        preflight(json.load(sys.stdin))
+        sys.exit(0)
     if sys.argv[1] not in ("trusted", "generated", "battle"):
         raise ValueError("unknown mode")
     run(json.load(sys.stdin), sys.argv[1] != "trusted", sys.argv[1] == "battle")

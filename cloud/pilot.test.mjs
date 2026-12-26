@@ -41,7 +41,7 @@ test('pilot requires separate approval and does not read secrets from a pipe', (
     env:{PATH:process.env.PATH},input:'unused',encoding:'utf8'
   })
   assert.match(run('plan').stderr,/Missing COMPUTE_API_KEY/)
-  for (const stage of ['trusted','hybrid']) {
+  for (const stage of ['trusted','isolation','hybrid']) {
     assert.notEqual(run(stage, '--a').status, 0)
     assert.match(run(stage, '--a').stderr, /unrecognized arguments/)
     assert.match(run(stage).stderr,/requires --approve-cost/)

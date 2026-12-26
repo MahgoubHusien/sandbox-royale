@@ -24,7 +24,7 @@ def credential(name):
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("stage", choices=["plan", "trusted", "hybrid"])
+    parser.add_argument("stage", choices=["plan", "trusted", "isolation", "hybrid"])
     parser.add_argument("--approve-cost", action="store_true")
     parser.add_argument("--accept-local-cap", action="store_true",
                         help="Check managed rates locally. Creation can incur charges before validation.")
@@ -39,6 +39,8 @@ def main():
     command = ["node", "cloud/cli.mjs", mode, "--pilot", "--hourly-cap", "0.5", "--seed", "317"]
     if args.stage == "plan":
         command.append("--hybrid")
+    if args.stage == "isolation":
+        command.append("--isolation-only")
     if args.stage == "hybrid":
         env["OPENAI_API_KEY"] = credential("OPENAI_API_KEY")
         command.extend(["--hybrid", "--approve-model"])

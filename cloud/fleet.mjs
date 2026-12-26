@@ -169,9 +169,8 @@ export function roster(runId, count) {
 }
 
 // Use a fixed command. Only base64 of referee-owned observation data crosses the shell.
-function decideCommand(obs, generated, battle = false) {
+function decideCommand(obs, mode) {
   const input = Buffer.from(JSON.stringify(obs)).toString('base64')
-  const mode = generated ? (battle ? 'battle' : 'generated') : 'trusted'
   return 'cd /tmp/royale && echo ' + input + ' | base64 -d | python3 -I -S runner.py ' + mode
 }
 
@@ -263,9 +262,20 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
     }
   }
 
-  async function prepare(generate) {
-    const generated = Boolean(generate)
-    await batches(workers, async worker => {
+  const stages = new Map()
+  const failures = []
+  async function track(worker, task) {
+    try {
+      await task()
+    } catch (error) {
+      failures.push({ provider: worker.provider, stage: stages.get(worker) ?? 'setup' })
+      throw error
+    }
+  }
+
+  async function provision(worker, generated) {
+    return track(worker, async () => {
+      stages.set(worker, 'create')
       checkTime()
       const { id, label, provider } = worker
       worker.state = 'pending'
@@ -274,12 +284,14 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
         signal: AbortSignal.timeout(75_000) })
       worker.handle = box.instanceId
       checkpoint()
+      stages.set(worker, 'placement and rate validation')
       const info = await box.getInfo()
       const meta = info.metadata
       if (!worker.handle || info.status !== 'running' || info.timeout !== ttlMs ||
           meta?.provider !== provider || meta.label !== label || meta.secrets?.length ||
           (managedQuote && meta.placement?.source !== 'house') ||
           hourly(meta.placement?.rate) > (rates.get(provider) ?? ceiling)) throw Error('Placement, lifetime or price mismatch')
+      stages.set(worker, 'workspace setup')
       if ((await box.runCommand('mkdir -m 700 /tmp/royale', { timeout: 5000 })).exitCode !== 0) {
         throw Error('Workspace setup failed')
       }
@@ -288,26 +300,58 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
       await box.filesystem.writeFile('/tmp/royale/baseline.py', baseline)
       await install(box, id, baseline)
       const obs = fixture(id)
-      parse(await box.runCommand(decideCommand(obs, generated), { timeout: 5000 }), obs)
+      stages.set(worker, generated ? 'restricted baseline probe' : 'baseline probe')
+      const result = await box.runCommand(decideCommand(obs, generated ? 'preflight' : 'trusted'), { timeout: 5000 })
+      if (generated && result.exitCode === 0) {
+        const issues = new Map([
+          ['missing-bwrap', 'bubblewrap missing or not executable'],
+          ['missing-prlimit', 'prlimit missing or not executable'],
+          ['missing-python3', '/usr/bin/python3 missing or not executable'],
+          ['permission-denied', 'restricted child permission denied'],
+          ['child-timeout', 'restricted child timed out'],
+          ['child-failed', 'restricted child failed to execute baseline'],
+          ['invalid-output', 'invalid restricted baseline output']
+        ])
+        const issue = issues.get(result.stdout.trim())
+        if (issue) {
+          stages.set(worker, issue)
+          throw Error('Isolation preflight failed')
+        }
+      }
+      parse(result, obs)
       worker.state = 'probed'
       checkpoint()
-    }, managedQuote ? 1 : 4) // Stop on rate drift before asking for another worker.
+    })
+  }
+
+  async function probeIsolation() {
+    // Keep the original manifest for recovery. Only start one worker per provider.
+    for (const provider of providers) {
+      await provision(workers.find(w => w.provider === provider), true)
+    }
+  }
+
+  async function prepare(generate) {
+    const generated = Boolean(generate)
+    await batches(workers, worker => provision(worker, generated), managedQuote ? 1 : 4)
     if (new Set(workers.map(w => w.handle)).size !== workers.length) throw Error('Duplicate instance')
-    await batches(workers, async worker => {
+    await batches(workers, worker => track(worker, async () => {
+      stages.set(worker, 'strategy generation')
       checkTime()
       const { id, provider } = worker
       const box = boxes.get(id)
       const source = generated ? await generate(id) : baseline
       const digest = createHash('sha256').update(source).digest('hex')
       const kind = generated ? 'generated' : 'trusted'
+      stages.set(worker, 'strategy install and test')
       await install(box, id, source)
       const obs = fixture(id)
-      parse(await box.runCommand(decideCommand(obs, generated), { timeout: 5000 }), obs)
+      parse(await box.runCommand(decideCommand(obs, kind), { timeout: 5000 }), obs)
       await box.filesystem.writeFile('/tmp/royale/memory.json', JSON.stringify({ id, turn: 0, memory: {} }))
       worker.state = 'ready'
       execution.push({ id, provider, digest, kind })
       record(worker, 'ready')
-    })
+    }))
   }
 
   async function decide(observations, next) {
@@ -331,7 +375,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
       try {
         const generated = execution.find(entry => entry.id === id).kind === 'generated'
         const view = advise ? { ...obs, stance: stances.get(id) ?? 'balanced' } : obs
-        const result = await deadline(boxes.get(id).runCommand(decideCommand(view, generated, true),
+        const result = await deadline(boxes.get(id).runCommand(decideCommand(view, generated ? 'battle' : 'trusted'),
           { timeout: 5000 }), Math.max(1, turnMs - ms()))
         if (ms() > turnMs) throw Error('Late response')
         const { action, recovered } = parse(result, obs)
@@ -364,5 +408,5 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
     await batches(workers, worker => retire(worker.id))
     return !persistenceFailed && workers.every(w => w.state === 'destroyed' || w.state === 'new')
   }
-  return { prepare, decide, retire, close, lifecycle, execution, recoveries }
+  return { prepare, probeIsolation, failures, decide, retire, close, lifecycle, execution, recoveries }
 }

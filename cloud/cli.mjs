@@ -43,8 +43,12 @@ async function main() {
   const [command, ...args] = process.argv.slice(2)
   const { values: opts } = parseArgs({ args, options: {
     count: string, seed: string, 'hourly-cap': string, 'run-id': string,
-    'accept-local-cap': boolean, pilot: boolean, hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
+    'isolation-only': boolean, 'accept-local-cap': boolean, pilot: boolean, hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
   } })
+  const isolation = opts['isolation-only']
+  if (isolation && (!opts.pilot || command !== 'run' || opts.generated || opts.hybrid || opts['approve-model'])) {
+    return fail('Isolation check requires a compute-only pilot.')
+  }
   const localCap = Boolean(opts['accept-local-cap'])
   if (localCap && (!opts.pilot || !['plan','run'].includes(command))) {
     return fail('Local price checks require a four-worker pilot.')
@@ -98,12 +102,16 @@ async function main() {
     throw error
   }
   if (pilot) {
-    console.log(pilot)
+    if (!isolation) console.log(pilot)
     checkPilotQuote(quote, pilot)
   }
   const maxModelRequests = opts.hybrid ? count * 8 : opts.generated ? count : 0
-  console.log(quote)
-  console.log({ count, seed, maxModelRequests, maxTurns: 64 })
+  if (isolation) {
+    console.log({ maxWorkers: 2, maxModelRequests: 0, atQuotedRatesUsd: quote.atQuotedRatesUsd / 2 })
+  } else {
+    console.log(quote)
+    console.log({ count, seed, maxModelRequests, maxTurns: 64 })
+  }
   if (command === 'plan') return
 
   const dir = 'runs/' + runId
@@ -118,15 +126,29 @@ async function main() {
     managedQuote: localCap ? quote : undefined
   })
   let replay, clean
+  let phase = 'worker setup'
   try {
+    if (isolation) {
+      await driver.probeIsolation()
+      return
+    }
     await driver.prepare(inference?.strategy)
+    phase = 'battle'
     replay = await play({ count, seed, mode: 'cloud', driver })
+    phase = 'replay verification'
     verify(replay)
+  } catch {
+    for (const { provider, stage } of driver.failures) console.error(provider + ' · ' + stage)
+    return fail('Stopped during ' + phase + '. Model slots used: ' + (inference?.records.length ?? 0))
   } finally {
     clean = await driver.close()
     save(dir + '/lifecycle.json', driver.lifecycle)
     save(dir + '/inference.json', inference?.records ?? [])
-    if (!clean) console.error('Inspect outstanding resources. Run cleanup with the private run ID.')
+    if (!clean) fail('Inspect outstanding resources. Run cleanup with the private run ID.')
+    else {
+      console.log('Controller confirmed destroyed workers:', workers.filter(w => w.state === 'destroyed').length)
+      if (isolation && !process.exitCode) console.log('Restricted baseline passed on E2B and Modal. No model calls.')
+    }
   }
   replay.lifecycle = driver.lifecycle
   replay.execution = driver.execution

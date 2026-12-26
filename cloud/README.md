@@ -1,6 +1,6 @@
 # Run a cloud match
 
-**Experimental.** Only the offline and mock paths have been tested. Start with the [four-worker counter](../docs/cloud.md). A failed plan or missing capability is a reason to stop. Never replace a cloud worker with a local bot.
+**Experimental.** The four-worker trusted pilot has run on E2B and Modal. The hybrid pilot remains unverified. Start with the [four-worker counter](../docs/cloud.md). A failed plan or missing capability is a reason to stop. Never replace a cloud worker with a local bot.
 
 ## Four-fighter pilot
 
@@ -8,7 +8,8 @@ Use a trusted checkout with Node 24, Python 3 and `npm ci --ignore-scripts`. Run
 
 1. Run `python3 scripts/pilot.py plan`. Only the ComputeSDK key is needed. This previews two E2B and two Modal placements and prints the hybrid inference estimate without launching workers.
 2. Run `python3 scripts/pilot.py trusted --approve-cost` to test four handwritten Python fighters. Check the report, actual charges and teardown in the provider dashboard.
-3. Once isolation is confirmed, run `python3 scripts/pilot.py hybrid --approve-cost` for a separate match using direct OpenAI inference. It also needs an OpenAI key. Do not proceed after an unresolved or degraded run.
+3. Run `python3 scripts/pilot.py isolation --approve-cost` to test the restricted runtime with handwritten code. This checks the full pilot budget, then starts at most one worker per provider. It stops on the first failure and attempts cleanup. It needs no model key. Passing tests runtime compatibility only.
+4. Once isolation is confirmed, run `python3 scripts/pilot.py hybrid --approve-cost` for a separate match using direct OpenAI inference. It also needs an OpenAI key. Do not proceed after an unresolved or degraded run.
 
 If ComputeSDK rejects `maxPrice` and the comparison returns managed rates, you can add `--accept-local-cap` to a pilot command. Try `python3 scripts/pilot.py plan --accept-local-cap` first. Paid runs still require `--approve-cost`.
 

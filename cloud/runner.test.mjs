@@ -66,3 +66,20 @@ assert json.loads(path("memory.json").read_text())["recovered"]
     assert.equal(result.status,0,result.stderr)
   } finally { rmSync(cwd,{recursive:true,force:true}) }
 })
+
+test('restricted fixture reports only fixed failure labels and never falls back', () => {
+  const script = `
+import runner, subprocess
+runner.os.access = lambda path, mode: not path.endswith("bwrap")
+runner.preflight({})
+runner.os.access = lambda path, mode: True
+def reject(state, generated, recover=False):
+    assert generated and not recover
+    raise subprocess.CalledProcessError(1, "private-marker")
+runner.run = reject
+runner.preflight({})
+`
+  const result = spawnSync('python3',['-B','-S','-c',script],{cwd:new URL('.',import.meta.url),encoding:'utf8'})
+  assert.equal(result.status,0,result.stderr)
+  assert.equal(result.stdout,'missing-bwrap\nchild-failed\n')
+})

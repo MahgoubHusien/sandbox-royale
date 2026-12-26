@@ -114,7 +114,7 @@ test('failed isolation preflight prevents generation', async () => {
   api.create = async opts => {
     const box = await create(opts)
     const run = box.runCommand
-    box.runCommand = cmd => cmd.endsWith('generated') ? { exitCode: 1 } : run(cmd)
+    box.runCommand = cmd => cmd.endsWith('preflight') ? { exitCode: 1 } : run(cmd)
     return box
   }
   let calls = 0
@@ -250,6 +250,38 @@ test('local pilot checks fresh house rates and stops creating on drift', async (
     else await assert.rejects(driver.prepare(), /mismatch/)
     assert.equal(attempts, mismatch === 'none' ? 4 : 2)
     assert.equal(await driver.close(), true)
+    assert.equal(live.size, 0)
+  }
+})
+
+test('isolation check starts at most one worker per provider and stops on a missing tool', async () => {
+  for (const absent of [null, 'e2b', 'modal']) {
+    const { driver, live, api, workers } = mock()
+    const create = api.create
+    const probes = []
+    api.create = async opts => {
+      const box = await create(opts)
+      const run = box.runCommand
+      box.runCommand = command => {
+        if (command.startsWith('mkdir')) return run(command)
+        assert.ok(command.endsWith(' preflight'))
+        probes.push(opts.only[0])
+        if (opts.only[0] === absent) return {exitCode:0,stdout:'missing-bwrap\n',stderr:'private-marker'}
+        return run(command)
+      }
+      return box
+    }
+    if (absent) {
+      await assert.rejects(driver.probeIsolation(), /Isolation preflight failed/)
+      assert.deepEqual(driver.failures, [{provider:absent,stage:'bubblewrap missing or not executable'}])
+    } else {
+      await driver.probeIsolation()
+      assert.deepEqual(driver.failures, [])
+    }
+    assert.deepEqual(probes, absent === 'e2b' ? ['e2b'] : ['e2b','modal'])
+    assert.equal(driver.execution.length, 0)
+    assert.equal(await driver.close(), true)
+    assert.equal(workers.filter(w => w.state === 'destroyed').length, probes.length)
     assert.equal(live.size, 0)
   }
 })
