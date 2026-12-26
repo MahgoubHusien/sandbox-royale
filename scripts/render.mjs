@@ -5,10 +5,10 @@ import { resolve, join } from 'node:path'
 import { rehearse } from '../cloud/rehearsal.mjs'
 
 const [source, ...rest] = process.argv.slice(2)
-if (!source || rest.length) throw Error('Specify one match file, --pilot-replay or --rehearsal')
+if (!source || rest.length) throw Error('Specify one match file, --eight-replay, --pilot-replay or --rehearsal')
 mkdirSync('artifacts', { recursive: true })
 const output = mkdtempSync(resolve('artifacts', 'render-'))
-let input = source === '--pilot-replay' ? source : resolve(source)
+let input = ['--pilot-replay', '--eight-replay'].includes(source) ? source : resolve(source)
 if (source === '--rehearsal') {
   input = join(output, 'rehearsal.json')
   writeFileSync(input, JSON.stringify(await rehearse()))
