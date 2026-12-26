@@ -314,3 +314,21 @@ test('supplied archive reaches the restricted probe and namespace denial blocks 
   assert.equal(await driver.close(),true)
   assert.equal(live.size,0)
 })
+
+test('controller records the first fallback turn and filters worker diagnostics', async () => {
+  const {driver,live} = mock()
+  await driver.prepare(async () => 'fixture')
+  const ids = ['S01','S02']
+  let turn
+  for (const [index,box] of [...live.values()].slice(0,2).entries()) {
+    box.runCommand = async () => ({exitCode:0, stdout:JSON.stringify({
+      id:ids[index], turn, recovered:true, action:{type:'wait'},
+      recoveryReason:index ? 'private-marker' : 'memory-limit'
+    })})
+  }
+  for (turn of [1,2]) await driver.decide(ids.map(id => ({self:{id},turn})),turn)
+  assert.deepEqual(driver.recoveries,[
+    {id:'S01',turn:1,reason:'memory-limit'}, {id:'S02',turn:1,reason:'unknown'}
+  ])
+  assert.equal(await driver.close(),true)
+})

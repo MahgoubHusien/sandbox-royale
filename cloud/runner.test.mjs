@@ -57,13 +57,24 @@ runner.evaluate = child
 for turn in [1,2]:
     runner.run(dict(turn=turn,self={"id":"A"}),True,True)
 assert calls == ["candidate","baseline","baseline"]
+saved = json.loads(path("memory.json").read_text())
+saved["recoveryReason"] = "private-marker"
+path("memory.json").write_text(json.dumps(saved))
+runner.run(dict(turn=3,self={"id":"A"}),True,True)
 assert json.loads(path("memory.json").read_text())["recovered"]
+assert runner.recovery_reason(runner.MemoryLimit()) == "memory-limit"
+assert runner.recovery_reason(runner.ActionLimit()) == "action-limit"
+assert runner.recovery_reason(subprocess.TimeoutExpired("private", 2)) == "child-timeout"
+assert runner.recovery_reason(ValueError("private")) == "invalid-output"
 `
   const cwd = mkdtempSync(join(tmpdir(), 'supervisor-'))
   try {
     copyFileSync(new URL('./runner.py',import.meta.url),join(cwd,'runner.py'))
     const result = spawnSync('python3',['-S','-c',script],{cwd,encoding:'utf8'})
     assert.equal(result.status,0,result.stderr)
+    const results = result.stdout.trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(results.map(r => r.recoveryReason),['child-failure','child-failure','unknown'])
+    assert.ok(results.every(r => !('memory' in r)))
   } finally { rmSync(cwd,{recursive:true,force:true}) }
 })
 

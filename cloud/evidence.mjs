@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { verify } from '../engine/index.mjs'
-import { baseline } from './fleet.mjs'
+import { baseline, recoveryLabel } from './fleet.mjs'
 
 const sha256 = data => createHash('sha256').update(data).digest('hex')
 const timestamp = value => Number.isSafeInteger(value) && value >= 0
@@ -24,12 +24,35 @@ export function assess(replay, workers) {
     }
     inspectRecords(replay, workers, issues, metrics)
     inspectInference(replay, issues, metrics)
-    metrics.recoveries = Array.isArray(replay.recoveries) ? replay.recoveries.length : null
-    if (metrics.recoveries !== 0) issues.add('recovery-or-missing-record')
+    inspectRecoveries(replay, issues, metrics)
   } catch {
     issues.add('invalid-replay-or-incomplete-records')
   }
   return { scope: 'controller-record-consistency', passed: issues.size === 0, metrics, issues: [...issues] }
+}
+
+function inspectRecoveries({ recoveries, frames, roster, winner }, issues, metrics) {
+  if (!Array.isArray(recoveries)) {
+    metrics.recoveries = null
+    issues.add('missing-recovery-record')
+    return
+  }
+  metrics.recoveries = recoveries.length
+  if (!recoveries.length) return
+  issues.add('strategy-fallback')
+  const seen = new Set()
+  metrics.fallbacks = []
+  for (const entry of recoveries) {
+    const { id, turn, reason } = entry ?? {}
+    if (!roster.some(bot => bot.id === id) || seen.has(id) || !Number.isSafeInteger(turn) ||
+        turn < 1 || frames[turn]?.decisions?.[id]?.status !== 'ok') {
+      issues.add('invalid-recovery-record')
+      continue
+    }
+    seen.add(id)
+    const decisions = frames.slice(turn).filter(f => f.decisions?.[id]?.status === 'ok').length
+    metrics.fallbacks.push({ id, turn, decisions, won: winner === id, reason: recoveryLabel(reason) })
+  }
 }
 
 function inspectRecords(replay, workers, issues, metrics) {

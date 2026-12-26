@@ -143,3 +143,25 @@ test('malformed private JSON cannot leak input or a private path to build logs',
   assert.match(result.stderr,/export refused/)
   assert.ok(!result.stderr.includes('sensitive-marker') && !result.stderr.includes(dir))
 })
+
+test('old and new fallback records count the switching turn and remain disqualified', async () => {
+  const data = await fixture(true)
+  const { replay } = data
+  const turns = replay.frames.filter(f => f.decisions?.S03).map(f => f.turn)
+  const turn = turns.at(-4)
+  for (const [reason, expected] of [[undefined,'unknown'],['private-marker','unknown'],['child-timeout','child-timeout']]) {
+    replay.recoveries = [{id:'S03',turn,reason}]
+    const report = bind(data)
+    assert.equal(report.passed,false)
+    assert.deepEqual(report.issues,['strategy-fallback'])
+    assert.equal(report.metrics.failed,0)
+    assert.deepEqual(report.metrics.fallbacks,[{id:'S03',turn,decisions:4,won:replay.winner === 'S03',reason:expected}])
+    assert.ok(!JSON.stringify(report).includes('private-marker'))
+  }
+  replay.recoveries = [{id:'private-marker',turn:1}, {id:'S03',turn:0}]
+  const bad = bind(data)
+  assert.ok(bad.issues.includes('invalid-recovery-record'))
+  assert.deepEqual(bad.metrics.fallbacks,[])
+  delete replay.recoveries
+  assert.deepEqual(bind(data).issues,['missing-recovery-record'])
+})

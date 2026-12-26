@@ -188,7 +188,7 @@ async function main() {
   save(dir + '/verification.json', report)
   save(dir + '/metrics.json', { ...report.metrics, quotedComputeUsd: quote.atQuotedRatesUsd,
     billedComputeUsd: null, billedInferenceUsd: null })
-  console.log(report)
+  console.dir(report, { depth: null })
   if (!clean || !report.passed) process.exitCode = 1
 }
 

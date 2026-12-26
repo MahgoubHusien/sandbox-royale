@@ -185,6 +185,12 @@ const fixture = id => ({
   zone: { x: 7, y: 7, radius: 11 }, visible: [], loot: []
 })
 
+const recoveryReasons = new Set(['memory-limit', 'action-limit', 'child-timeout', 'child-failure', 'invalid-output'])
+
+export function recoveryLabel(reason) {
+  return recoveryReasons.has(reason) ? reason : 'unknown'
+}
+
 function parse(result, obs) {
   if (result.exitCode !== 0 || result.stdout.length > 1024) throw Error('Remote command failed')
   const value = JSON.parse(result.stdout)
@@ -389,8 +395,10 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
         const result = await deadline(boxes.get(id).runCommand(decideCommand(view, generated ? 'battle' : 'trusted', bubblewrap),
           { timeout: 5000 }), Math.max(1, turnMs - ms()))
         if (ms() > turnMs) throw Error('Late response')
-        const { action, recovered } = parse(result, obs)
-        if (recovered && !recoveries.some(r => r.id === id)) recoveries.push({ id, turn })
+        const { action, recovered, recoveryReason } = parse(result, obs)
+        if (recovered && !recoveries.some(r => r.id === id)) {
+          recoveries.push({ id, turn, reason: recoveryLabel(recoveryReason) })
+        }
         return [id, { action, status: 'ok', ms: ms() }]
       } catch {
         // A timed out command may still be running. Never submit work to this sandbox again.

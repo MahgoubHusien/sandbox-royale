@@ -75,4 +75,6 @@ From the same checkout, run the following with the private run ID. This needs no
 npm run fleet -- assess --run-id "$RUN_ID"
 ```
 
+A successful fallback still returns an action. The failed-decision count can be zero even when a generated strategy stopped. The report lists the fighter, switch turn, successful baseline decisions and failure category. Older runs show `unknown` because they did not store a cause. A fallback or missing recovery log blocks promotion.
+
 The checker compares match.json with fleet.json. It verifies gameplay, distinct handles, expected placements, decisions, inference slots and reported teardown. It cannot authenticate provider records. Keep the run directory private. Review verification.json and metrics.json before sharing any aggregate figures. Billing stays unknown until reconciled separately.

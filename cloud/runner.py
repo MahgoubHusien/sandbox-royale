@@ -85,6 +85,26 @@ class NamespaceDenied(Exception):
     pass
 
 
+class MemoryLimit(ValueError):
+    pass
+
+
+class ActionLimit(ValueError):
+    pass
+
+
+def recovery_reason(error):
+    if isinstance(error, MemoryLimit):
+        return "memory-limit"
+    if isinstance(error, ActionLimit):
+        return "action-limit"
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "child-timeout"
+    if isinstance(error, subprocess.SubprocessError):
+        return "child-failure"
+    return "invalid-output"
+
+
 def evaluate(source, state, memory, generated):
     payload = json.dumps([source, state, memory]).encode()
     diagnostics = tempfile.TemporaryFile() if PREFLIGHT else nullcontext(subprocess.DEVNULL)
@@ -106,9 +126,9 @@ def evaluate(source, state, memory, generated):
     if not isinstance(memory, dict) or not isinstance(action, dict):
         raise ValueError("invalid decision")
     if len(json.dumps(memory, allow_nan=False)) > 2048:
-        raise ValueError("private memory exceeds 2 KiB")
+        raise MemoryLimit("private memory exceeds 2 KiB")
     if len(json.dumps(action, allow_nan=False)) > 256:
-        raise ValueError("oversized action")
+        raise ActionLimit("oversized action")
     return action, memory
 
 
@@ -120,18 +140,25 @@ def run(state, generated, recover=False):
     # A confirmed child failure permits one fallback under exactly the same
     # restrictions. Never reuse failed code or mix incompatible memory schemas.
     recovered = saved.get("recovered", False)
+    reason = saved.get("recoveryReason")
+    if reason not in ("memory-limit", "action-limit", "child-timeout", "child-failure", "invalid-output"):
+        reason = "unknown"
     source = Path("baseline.py" if recovered else "strategy.py").read_text()
     try:
         action, memory = evaluate(source, state, saved["memory"], generated)
-    except (subprocess.SubprocessError, ValueError, TypeError, RecursionError):
+    except (subprocess.SubprocessError, ValueError, TypeError, RecursionError) as error:
         if not generated or not recover or recovered:
             raise
         action, memory = evaluate(Path("baseline.py").read_text(), state, {}, True)
         recovered = True
-    record = {"id": saved["id"], "turn": state["turn"], "memory": memory, "recovered": recovered}
+        reason = recovery_reason(error)
+    metadata = {"id": saved["id"], "turn": state["turn"], "recovered": recovered}
+    if recovered:
+        metadata["recoveryReason"] = reason
+    record = {**metadata, "memory": memory}
     Path("memory.next").write_text(json.dumps(record, allow_nan=False))
     os.replace("memory.next", store)
-    print(json.dumps({"id": saved["id"], "turn": state["turn"], "action": action, "recovered": recovered}, allow_nan=False))
+    print(json.dumps({**metadata, "action": action}, allow_nan=False))
 
 
 def preflight(state):
