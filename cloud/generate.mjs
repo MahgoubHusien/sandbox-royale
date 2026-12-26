@@ -5,7 +5,9 @@ You are playing a battle royale. Survive as the last robot. Be creative. Choose 
 Use only deterministic arithmetic, builtins and lists/dicts. No I/O, clocks, network, random or external packages.
 Evaluate multiple possible moves each turn. Track sightings in memory. Use state.get("stance", "balanced") to adapt tactics: hunt, loot, retreat or balanced.
 You may mutate memory, a JSON dictionary under 2 KB retained privately between turns.
-state has turn (1..64), size, self, visible (list of other robots), loot (list), zone.
+state has turn (1..64), size (integer board width), self, visible (list of other robots), loot (list), zone.
+On any turn visible and loot can both be empty. Handle empty lists before indexing, min or max.
+Memory starts empty. Use string keys and store only a few coordinates. Never compare dicts to break ties.
 Robots have id (string), x, y, hp (max 100), armor (0..40), weapon (bool), medkits (0 or 1).
 Visible opponents and loot are within Manhattan distance 6. Loot has x, y, type (armor, weapon or medkit).
 Walk onto loot to collect. Armor absorbs damage. A weapon changes range 1 damage 20 to range 4 damage 30.

@@ -80,7 +80,7 @@ test('lost creation response reconciles by exact label', async () => {
     if (opts.label.endsWith('01')) throw Error('Lost response')
     return box
   }
-  await assert.rejects(driver.prepare(), /Lost response/)
+  await assert.rejects(driver.prepare(), /Worker setup failed · create/)
   assert.equal(await driver.close(), true)
   assert.equal(live.size, 0)
 })
@@ -118,7 +118,7 @@ test('failed isolation preflight prevents generation', async () => {
     return box
   }
   let calls = 0
-  await assert.rejects(driver.prepare(async () => calls++), /Remote command/)
+  await assert.rejects(driver.prepare(async () => calls++), /restricted baseline probe/)
   assert.equal(calls, 0)
   assert.equal(await driver.close(), true)
 })
@@ -135,7 +135,7 @@ test('a failed journal write does not block cleanup of any known worker', async 
 test('a failed creation checkpoint still destroys the instances just created', async () => {
   let writes = 0
   const { driver, live } = mock(4, { checkpoint() { if (++writes > 4) throw Error('Disk full') } })
-  await assert.rejects(driver.prepare(), /Disk full/)
+  await assert.rejects(driver.prepare(), /creation checkpoint/)
   assert.equal(await driver.close(), false)
   assert.equal(live.size, 0)
 })
@@ -247,7 +247,7 @@ test('local pilot checks fresh house rates and stops creating on drift', async (
       return box
     }
     if (mismatch === 'none') await driver.prepare()
-    else await assert.rejects(driver.prepare(), /mismatch/)
+    else await assert.rejects(driver.prepare(), /placement and rate validation/)
     assert.equal(attempts, mismatch === 'none' ? 4 : 2)
     assert.equal(await driver.close(), true)
     assert.equal(live.size, 0)
@@ -272,7 +272,7 @@ test('isolation check starts at most one worker per provider and stops on a miss
       return box
     }
     if (absent) {
-      await assert.rejects(driver.probeIsolation(), /Isolation preflight failed/)
+      await assert.rejects(driver.probeIsolation(), /bubblewrap missing/)
       assert.deepEqual(driver.failures, [{provider:absent,stage:'bubblewrap missing or not executable'}])
     } else {
       await driver.probeIsolation()
@@ -307,7 +307,7 @@ test('supplied archive reaches the restricted probe and namespace denial blocks 
     return box
   }
   let calls = 0
-  await assert.rejects(driver.prepare(async () => calls++), /Isolation preflight failed/)
+  await assert.rejects(driver.prepare(async () => calls++), /namespace setup denied/)
   assert.equal(calls,0)
   assert.equal(driver.failures.length,4)
   assert.ok(driver.failures.every(f => f.stage === 'restricted namespace setup denied'))
@@ -460,4 +460,71 @@ test('eight-agent managed hybrid mock runs through verification and shutdown', a
   assert.equal(report.metrics.destroyed,8)
   assert.equal(report.metrics.distinctStrategies,8)
   assert.ok(report.metrics.modelRequests > 8 && report.metrics.modelRequests <= 64)
+})
+
+test('eight restricted setup probes see exactly their own opening view and reset memory', async () => {
+  const { initial, observation } = await import('../engine/rules.mjs')
+  const { api, driver } = mock(8, {seed:317, advise:async () => 'balanced'})
+  const { frame,size } = initial(8,317)
+  const create = api.create
+  const probes = new Map()
+  const resets = new Set()
+  api.create = async opts => {
+    const box = await create(opts)
+    const id = opts.label.slice(-3)
+    const run = box.runCommand
+    const write = box.filesystem.writeFile
+    box.runCommand = cmd => {
+      if (cmd.endsWith(' generated')) {
+        const view = JSON.parse(Buffer.from(cmd.split('echo ')[1].split(' ')[0],'base64'))
+        probes.set(id,view)
+      }
+      return run(cmd)
+    }
+    box.filesystem.writeFile = async (path,value) => {
+      if (probes.has(id) && path.endsWith('/memory.json')) {
+        assert.deepEqual(JSON.parse(value),{id,turn:0,memory:{}})
+        resets.add(id)
+      }
+      return write(path,value)
+    }
+    return box
+  }
+  await driver.prepare(async () => 'fixture')
+  assert.equal(probes.size,8)
+  assert.equal(resets.size,8)
+  for (const [id,view] of probes) {
+    assert.equal(view.size,19)
+    assert.deepEqual(view,{...observation(frame,id,size),stance:'balanced'})
+  }
+  assert.ok(await driver.close())
+})
+
+test('a bad first-batch candidate stops generation, preserves privacy and closes eight workers', async () => {
+  for (const [status,stage] of [['missing-key','strategy accessed a missing key'],
+    ['private-marker','strategy probe response'], ['upload','strategy upload'],
+    [JSON.stringify({id:'S01',turn:1,action:{},recovered:false}), 'invalid strategy action']]) {
+    const { driver, api, live } = mock(8)
+    const create = api.create
+    api.create = async opts => {
+      const box = await create(opts)
+      if (opts.label.endsWith('S01')) {
+        const run = box.runCommand
+        const write = box.filesystem.writeFile
+        box.filesystem.writeFile = async (path,value) => {
+          if (status === 'upload' && value === 'fixture') throw Error('private-marker')
+          return write(path,value)
+        }
+        box.runCommand = cmd => cmd.endsWith(' generated')
+          ? {exitCode:0,stdout:status,stderr:'private-marker'} : run(cmd)
+      }
+      return box
+    }
+    let calls = 0
+    await assert.rejects(driver.prepare(async () => { calls++; return 'fixture' }), error => !error.message.includes('private-marker'))
+    assert.deepEqual(driver.failures,[{provider:'e2b',stage}])
+    assert.equal(calls,4)
+    assert.ok(await driver.close())
+    assert.equal(live.size,0)
+  }
 })

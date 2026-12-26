@@ -139,3 +139,20 @@ test('runtime download rejects tampering, excess size and HTTP failure without c
   const controller = readFileSync(new URL('./bubblewrap.mjs',import.meta.url),'utf8')
   assert.ok(controller.includes(worker.match(/SHA256 = "([a-f0-9]{64})"/)[1]))
 })
+
+test('generated probes use restricted execution without fallback or raw child errors', () => {
+  const script = `
+import runner, subprocess
+def reject(state, generated, recover):
+    assert generated and not recover
+    raise subprocess.CalledProcessError(state, 'private-marker', stderr=b'private-marker')
+runner.run = reject
+for code in [41,42,43,44,45,46,999]:
+    runner.probe_strategy(code)
+`
+  const result = spawnSync('python3',['-B','-S','-c',script],{cwd:new URL('.',import.meta.url),encoding:'utf8'})
+  assert.equal(result.status,0,result.stderr)
+  assert.equal(result.stderr,'')
+  assert.deepEqual(result.stdout.trim().split('\n'),
+    ['syntax','missing-key','empty-index','name','type','arithmetic','child-failure'])
+})

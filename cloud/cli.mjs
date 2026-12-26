@@ -141,7 +141,7 @@ async function main() {
   for (const event of ['SIGINT','SIGTERM']) process.once(event, () => controller.abort())
   checkpoint()
   const driver = fleet({
-    api, workers, checkpoint, ceiling, bubblewrap, advise: inference?.advise, signal: controller.signal,
+    api, workers, checkpoint, ceiling, seed, bubblewrap, advise: inference?.advise, signal: controller.signal,
     managedQuote: localCap ? quote : undefined
   })
   let replay, clean

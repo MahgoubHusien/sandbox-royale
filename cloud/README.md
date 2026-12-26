@@ -30,6 +30,8 @@ python3 scripts/pilot.py hybrid --count 8 --approve-cost --accept-local-cap --su
 
 The paid command repeats the quote checks and requests four workers each on E2B and Modal. Each worker gets 15 minutes from creation. The controller allows $1.00 for compute and $0.60 for up to eight generation and 56 advice requests. Local checks cannot stop charges before placement validation. The separate isolation test still probes just one worker per provider.
 
+Strategy setup runs in batches of four after all workers pass the restricted baseline. Each worker tests its candidate against its filtered opening view, then resets memory before play. A failed batch stops setup and triggers cleanup for the entire fleet. Probe errors are diagnostic hints. No model retries or fallback fighters are allowed during setup.
+
 Eliminations start background cleanup. The controller waits for confirmations at shutdown. Compare `maxTeardownMs` and `finalCleanupWaitMs`, then check all eight handles were destroyed. A timeout or an ownership mismatch leaves the run unresolved.
 
 These are per-run checks. They cannot cap the account bill, taxes, top-ups, provider overruns or repeated launches. Set provider spending controls separately. Keep private run IDs for cleanup. Build the replay only after checking the report with `npm run build -- runs/<id>/match.json`, replacing the placeholder with the run ID.

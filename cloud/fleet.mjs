@@ -1,4 +1,5 @@
 import { comparePreview, pricingRejected, rejected, validationHint } from './diagnose.mjs'
+import { initial, observation, sanitize } from '../engine/rules.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -180,10 +181,20 @@ async function install(box, id, source) {
   await box.filesystem.writeFile('/tmp/royale/memory.json', JSON.stringify({ id, turn: 0, memory: {} }))
 }
 
-const fixture = id => ({
-  turn: 1, size: 15, self: { id, hp: 100, armor: 0, weapon: false, medkits: 0, x: 4, y: 5 },
-  zone: { x: 7, y: 7, radius: 11 }, visible: [], loot: []
-})
+// Diagnostics are untrusted. Never forward arbitrary worker text.
+const probeFailures = new Map([
+  ['syntax', 'strategy syntax error'],
+  ['missing-key', 'strategy accessed a missing key'],
+  ['empty-index', 'strategy index out of range'],
+  ['name', 'strategy used an undefined name'],
+  ['type', 'strategy type error'],
+  ['arithmetic', 'strategy arithmetic error'],
+  ['child-timeout', 'strategy test timed out'],
+  ['child-failure', 'restricted strategy process failed'],
+  ['memory-limit', 'strategy memory exceeded 2 KiB'],
+  ['action-limit', 'strategy action exceeded 256 bytes'],
+  ['invalid-output', 'invalid strategy output']
+])
 
 const recoveryReasons = new Set(['memory-limit', 'action-limit', 'child-timeout', 'child-failure', 'invalid-output'])
 
@@ -193,7 +204,12 @@ export function recoveryLabel(reason) {
 
 function parse(result, obs) {
   if (result.exitCode !== 0 || result.stdout.length > 1024) throw Error('Remote command failed')
-  const value = JSON.parse(result.stdout)
+  let value
+  try {
+    value = JSON.parse(result.stdout)
+  } catch {
+    throw Error('Invalid worker JSON')
+  }
   if (value.id !== obs.self.id || value.turn !== obs.turn || typeof value.recovered !== 'boolean' || !value.action) throw Error('Invalid envelope')
   return value
 }
@@ -238,7 +254,8 @@ export async function cleanup(api, worker, attempts = 4, timeoutMs = 60_000) {
   throw Error('Terminal status unconfirmed')
 }
 
-export function fleet({ api, workers, checkpoint, ceiling, signal, advise, managedQuote, bubblewrap, turnMs = 6000, cleanupMs = 60_000 }) {
+export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, advise, managedQuote, bubblewrap, turnMs = 6000, cleanupMs = 60_000 }) {
+  const opening = initial(workers.length, seed)
   const rates = new Map()
   if (managedQuote) {
     if (!managedQuote.localCap || ceiling !== 0.5 || ![4, 8].includes(workers.length) || managedQuote.ttlMs !== ttlMs) {
@@ -279,14 +296,23 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
     }
   }
 
+  function decisionView(obs) {
+    return advise ? { ...obs, stance: stances.get(obs.self.id) ?? 'balanced' } : obs
+  }
+
+  function openingView(id) {
+    return decisionView(observation(opening.frame, id, opening.size))
+  }
+
   const stages = new Map()
   const failures = []
   async function track(worker, task) {
     try {
       await task()
-    } catch (error) {
-      failures.push({ provider: worker.provider, stage: stages.get(worker) ?? 'setup' })
-      throw error
+    } catch {
+      const stage = stages.get(worker) ?? 'setup'
+      failures.push({ provider: worker.provider, stage })
+      throw Error('Worker setup failed · ' + stage)
     }
   }
 
@@ -300,6 +326,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
       const box = await api.create({ ...options(provider, managedQuote ? undefined : ceiling), label, idempotencyKey: label,
         signal: AbortSignal.timeout(75_000) })
       worker.handle = box.instanceId
+      stages.set(worker, 'creation checkpoint')
       checkpoint()
       stages.set(worker, 'placement and rate validation')
       const info = await box.getInfo()
@@ -320,7 +347,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
         await box.filesystem.writeFile('/tmp/royale/bwrap.deb.b64', bubblewrap)
       }
       await install(box, id, baseline)
-      const obs = fixture(id)
+      const obs = openingView(id)
       stages.set(worker, generated ? 'restricted baseline probe' : 'baseline probe')
       const result = await box.runCommand(decideCommand(obs, generated ? 'preflight' : 'trusted', bubblewrap), { timeout: bubblewrap ? 15000 : 5000 })
       if (generated && result.exitCode === 0) {
@@ -370,11 +397,29 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
       const source = generated ? await generate(id) : baseline
       const digest = createHash('sha256').update(source).digest('hex')
       const kind = generated ? 'generated' : 'trusted'
-      stages.set(worker, 'strategy install and test')
-      await install(box, id, source)
-      const obs = fixture(id)
-      parse(await box.runCommand(decideCommand(obs, kind, bubblewrap), { timeout: 5000 }), obs)
-      await box.filesystem.writeFile('/tmp/royale/memory.json', JSON.stringify({ id, turn: 0, memory: {} }))
+      stages.set(worker, 'strategy upload')
+      await box.filesystem.writeFile('/tmp/royale/strategy.py', source)
+      stages.set(worker, 'strategy memory initialization')
+      const empty = JSON.stringify({ id, turn: 0, memory: {} })
+      await box.filesystem.writeFile('/tmp/royale/memory.json', empty)
+      const obs = openingView(id)
+      stages.set(worker, 'strategy probe command')
+      const result = await box.runCommand(decideCommand(obs, kind, bubblewrap), { timeout: 5000 })
+      stages.set(worker, 'strategy probe response')
+      if (generated && result.exitCode === 0 && result.stdout.length <= 1024) {
+        const issue = probeFailures.get(result.stdout.trim())
+        if (issue) {
+          stages.set(worker, issue)
+          throw Error('Strategy probe failed')
+        }
+      }
+      const probe = parse(result, obs)
+      if (probe.recovered) throw Error('Unexpected probe recovery')
+      stages.set(worker, 'invalid strategy action')
+      if (sanitize({status: 'ok', action: probe.action}).status !== 'ok') throw Error('Invalid probe action')
+      stages.set(worker, 'strategy memory reset')
+      await box.filesystem.writeFile('/tmp/royale/memory.json', empty)
+      stages.set(worker, 'ready checkpoint')
       worker.state = 'ready'
       execution.push({ id, provider, digest, kind })
       record(worker, 'ready')
@@ -401,7 +446,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
       if (blocked.has(id)) return wait('retired')
       try {
         const generated = execution.find(entry => entry.id === id).kind === 'generated'
-        const view = advise ? { ...obs, stance: stances.get(id) ?? 'balanced' } : obs
+        const view = decisionView(obs)
         const result = await deadline(boxes.get(id).runCommand(decideCommand(view, generated ? 'battle' : 'trusted', bubblewrap),
           { timeout: 5000 }), Math.max(1, turnMs - ms()))
         if (ms() > turnMs) throw Error('Late response')

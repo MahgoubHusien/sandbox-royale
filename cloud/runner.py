@@ -13,9 +13,22 @@ CHILD = """
 import json,sys,math
 source, state, memory = json.load(sys.stdin)
 namespace = {}
-exec(compile(source, 'strategy.py', 'exec'), namespace)
-action = namespace['decide'](state, memory)
-print(json.dumps([action, memory], allow_nan=False))
+try:
+    exec(compile(source, 'strategy.py', 'exec'), namespace)
+    action = namespace['decide'](state, memory)
+    print(json.dumps([action, memory], allow_nan=False))
+except SyntaxError:
+    sys.exit(41)
+except KeyError:
+    sys.exit(42)
+except IndexError:
+    sys.exit(43)
+except NameError:
+    sys.exit(44)
+except TypeError:
+    sys.exit(45)
+except ArithmeticError:
+    sys.exit(46)
 """
 
 
@@ -161,6 +174,17 @@ def run(state, generated, recover=False):
     print(json.dumps({**metadata, "action": action}, allow_nan=False))
 
 
+# Exit codes are diagnostic hints only. Never print the exception or source.
+def probe_strategy(state):
+    try:
+        run(state, True, recover=False)
+    except subprocess.CalledProcessError as error:
+        print({41: "syntax", 42: "missing-key", 43: "empty-index", 44: "name",
+               45: "type", 46: "arithmetic"}.get(error.returncode, "child-failure"))
+    except (subprocess.SubprocessError, ValueError, TypeError, RecursionError) as error:
+        print(recovery_reason(error))
+
+
 def preflight(state):
     # Only the controller's baseline goes through this diagnostic path.
     if SUPPLIED:
@@ -207,6 +231,9 @@ if __name__ == "__main__":
     if PREFLIGHT:
         preflight(json.load(sys.stdin))
         sys.exit(0)
-    if mode not in ("trusted", "generated", "battle"):
+    if mode == "generated":
+        probe_strategy(json.load(sys.stdin))
+        sys.exit(0)
+    if mode not in ("trusted", "battle"):
         raise ValueError("unknown mode")
     run(json.load(sys.stdin), mode != "trusted", mode == "battle")

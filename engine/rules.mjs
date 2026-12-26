@@ -69,7 +69,7 @@ export function observation(frame, id, size) {
 const statuses = new Set(['ok', 'timeout', 'retired', 'error', 'invalid'])
 const allowed = {move: 'direction', attack: 'target', heal: null, wait: null}
 
-function sanitize(decision) {
+export function sanitize(decision) {
   const ms = Number.isFinite(decision?.ms) && decision.ms >= 0 ? decision.ms : 0
   const wait = status => ({status, ms, action: {type: 'wait'}})
   if (!statuses.has(decision?.status)) return wait('invalid')
