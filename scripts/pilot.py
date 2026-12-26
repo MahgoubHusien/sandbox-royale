@@ -3,7 +3,6 @@ import argparse
 import getpass
 import os
 from pathlib import Path
-import subprocess
 import sys
 import warnings
 
@@ -47,7 +46,9 @@ def main():
         command.append("--accept-local-cap")
     if args.approve_cost:
         command.append("--approve-compute")
-    return subprocess.call(command, cwd=ROOT, env=env)
+    # Let Node own termination signals through the end of sandbox cleanup.
+    os.chdir(ROOT)
+    os.execvpe(command[0], command, env)
 
 
 if __name__ == "__main__":

@@ -59,14 +59,17 @@ test('pilot blocks platform overrides before cleanup reads any state', () => {
 
 test('preview includes hybrid estimates but passes only the compute credential', () => {
   const script = `
-import os,sys,runpy,subprocess
-def inspect(command,cwd,env):
+import os,sys,runpy
+def inspect(executable,command,env):
+    assert executable == command[0] == 'node'
+    assert os.path.isfile(command[1])
+    assert '--accept-local-cap' in command
     assert command[2] == 'plan' and '--hybrid' in command
     assert '--approve-compute' not in command and '--approve-model' not in command
     assert set(env) == {'PATH','COMPUTE_API_KEY'}
     return 0
-subprocess.call = inspect
-sys.argv = ['scripts/pilot.py','plan']
+os.execvpe = inspect
+sys.argv = ['scripts/pilot.py','plan','--accept-local-cap']
 runpy.run_path(sys.argv[0],run_name='__main__')
 `
   const result = spawnSync('python3',['-c',script],{ encoding:'utf8',
