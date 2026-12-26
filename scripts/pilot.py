@@ -28,7 +28,11 @@ def main():
     parser.add_argument("--approve-cost", action="store_true")
     parser.add_argument("--accept-local-cap", action="store_true",
                         help="Check managed rates locally. Creation can incur charges before validation.")
+    parser.add_argument("--supply-bwrap", action="store_true",
+                        help="Supply a verified Debian amd64 Bubblewrap package to restricted workers.")
     args = parser.parse_args()
+    if args.supply_bwrap and args.stage not in ("isolation", "hybrid"):
+        parser.error("--supply-bwrap requires isolation or hybrid")
     if args.stage != "plan" and not args.approve_cost:
         parser.error("paid stage requires --approve-cost")
 
@@ -44,6 +48,8 @@ def main():
     if args.stage == "hybrid":
         env["OPENAI_API_KEY"] = credential("OPENAI_API_KEY")
         command.extend(["--hybrid", "--approve-model"])
+    if args.supply_bwrap:
+        command.append("--supply-bwrap")
     if args.accept_local_cap:
         command.append("--accept-local-cap")
     if args.approve_cost:

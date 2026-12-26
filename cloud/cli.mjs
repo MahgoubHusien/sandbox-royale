@@ -1,3 +1,4 @@
+import { downloadBubblewrap } from './bubblewrap.mjs'
 import { compute } from 'computesdk'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID, createHash } from 'node:crypto'
@@ -43,11 +44,15 @@ async function main() {
   const [command, ...args] = process.argv.slice(2)
   const { values: opts } = parseArgs({ args, options: {
     count: string, seed: string, 'hourly-cap': string, 'run-id': string,
-    'isolation-only': boolean, 'accept-local-cap': boolean, pilot: boolean, hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
+    'supply-bwrap': boolean, 'isolation-only': boolean,
+    'accept-local-cap': boolean, pilot: boolean, hybrid: boolean, generated: boolean, 'approve-compute': boolean, 'approve-model': boolean
   } })
   const isolation = opts['isolation-only']
   if (isolation && (!opts.pilot || command !== 'run' || opts.generated || opts.hybrid || opts['approve-model'])) {
     return fail('Isolation check requires a compute-only pilot.')
+  }
+  if (opts['supply-bwrap'] && (!opts.pilot || command !== 'run' || !(isolation || opts.hybrid))) {
+    return fail('Supplying Bubblewrap requires an isolation or hybrid pilot.')
   }
   const localCap = Boolean(opts['accept-local-cap'])
   if (localCap && (!opts.pilot || !['plan','run'].includes(command))) {
@@ -114,6 +119,14 @@ async function main() {
   }
   if (command === 'plan') return
 
+  let bubblewrap
+  if (opts['supply-bwrap']) {
+    try {
+      bubblewrap = await downloadBubblewrap()
+    } catch {
+      return fail('Could not download and verify the pinned Debian package. No workers requested.')
+    }
+  }
   const dir = 'runs/' + runId
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   console.log('Private run ID', runId)
@@ -122,7 +135,7 @@ async function main() {
   for (const event of ['SIGINT','SIGTERM']) process.once(event, () => controller.abort())
   checkpoint()
   const driver = fleet({
-    api, workers, checkpoint, ceiling, advise: inference?.advise, signal: controller.signal,
+    api, workers, checkpoint, ceiling, bubblewrap, advise: inference?.advise, signal: controller.signal,
     managedQuote: localCap ? quote : undefined
   })
   let replay, clean

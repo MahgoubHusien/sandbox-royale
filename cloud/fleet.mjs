@@ -169,9 +169,10 @@ export function roster(runId, count) {
 }
 
 // Use a fixed command. Only base64 of referee-owned observation data crosses the shell.
-function decideCommand(obs, mode) {
+function decideCommand(obs, mode, bubblewrap) {
+  const runtime = bubblewrap && mode !== 'trusted' ? '--supplied ' : ''
   const input = Buffer.from(JSON.stringify(obs)).toString('base64')
-  return 'cd /tmp/royale && echo ' + input + ' | base64 -d | python3 -I -S runner.py ' + mode
+  return 'cd /tmp/royale && echo ' + input + ' | base64 -d | python3 -I -S runner.py ' + runtime + mode
 }
 
 async function install(box, id, source) {
@@ -223,7 +224,7 @@ export async function cleanup(api, worker, attempts = 4) {
   throw Error('Terminal status unconfirmed')
 }
 
-export function fleet({ api, workers, checkpoint, ceiling, signal, advise, managedQuote, turnMs = 6000 }) {
+export function fleet({ api, workers, checkpoint, ceiling, signal, advise, managedQuote, bubblewrap, turnMs = 6000 }) {
   const rates = new Map()
   if (managedQuote) {
     if (!managedQuote.localCap || ceiling !== 0.5 || workers.length !== 4 || managedQuote.ttlMs !== ttlMs) {
@@ -298,12 +299,22 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
       boxes.set(id, box)
       await box.filesystem.writeFile('/tmp/royale/runner.py', runner)
       await box.filesystem.writeFile('/tmp/royale/baseline.py', baseline)
+      if (generated && bubblewrap) {
+        stages.set(worker, 'restricted runtime upload')
+        await box.filesystem.writeFile('/tmp/royale/bwrap.deb.b64', bubblewrap)
+      }
       await install(box, id, baseline)
       const obs = fixture(id)
       stages.set(worker, generated ? 'restricted baseline probe' : 'baseline probe')
-      const result = await box.runCommand(decideCommand(obs, generated ? 'preflight' : 'trusted'), { timeout: 5000 })
+      const result = await box.runCommand(decideCommand(obs, generated ? 'preflight' : 'trusted', bubblewrap), { timeout: bubblewrap ? 15000 : 5000 })
       if (generated && result.exitCode === 0) {
         const issues = new Map([
+          ['unsupported-arch', 'Bubblewrap archive requires Linux amd64'],
+          ['missing-extractor', 'dpkg-deb missing or not executable'],
+          ['bad-archive', 'Bubblewrap archive verification failed'],
+          ['unpack-failed', 'Bubblewrap extraction failed'],
+          ['runtime-failed', 'Bubblewrap cannot start on this image'],
+          ['namespace-denied', 'restricted namespace setup denied'],
           ['missing-bwrap', 'bubblewrap missing or not executable'],
           ['missing-prlimit', 'prlimit missing or not executable'],
           ['missing-python3', '/usr/bin/python3 missing or not executable'],
@@ -346,7 +357,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
       stages.set(worker, 'strategy install and test')
       await install(box, id, source)
       const obs = fixture(id)
-      parse(await box.runCommand(decideCommand(obs, kind), { timeout: 5000 }), obs)
+      parse(await box.runCommand(decideCommand(obs, kind, bubblewrap), { timeout: 5000 }), obs)
       await box.filesystem.writeFile('/tmp/royale/memory.json', JSON.stringify({ id, turn: 0, memory: {} }))
       worker.state = 'ready'
       execution.push({ id, provider, digest, kind })
@@ -375,7 +386,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
       try {
         const generated = execution.find(entry => entry.id === id).kind === 'generated'
         const view = advise ? { ...obs, stance: stances.get(id) ?? 'balanced' } : obs
-        const result = await deadline(boxes.get(id).runCommand(decideCommand(view, generated ? 'battle' : 'trusted'),
+        const result = await deadline(boxes.get(id).runCommand(decideCommand(view, generated ? 'battle' : 'trusted', bubblewrap),
           { timeout: 5000 }), Math.max(1, turnMs - ms()))
         if (ms() > turnMs) throw Error('Late response')
         const { action, recovered } = parse(result, obs)

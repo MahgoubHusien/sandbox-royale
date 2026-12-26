@@ -73,6 +73,7 @@ import runner, subprocess
 runner.os.access = lambda path, mode: not path.endswith("bwrap")
 runner.preflight({})
 runner.os.access = lambda path, mode: True
+runner.subprocess.run = lambda *args, **kwargs: None
 def reject(state, generated, recover=False):
     assert generated and not recover
     raise subprocess.CalledProcessError(1, "private-marker")
@@ -82,4 +83,48 @@ runner.preflight({})
   const result = spawnSync('python3',['-B','-S','-c',script],{cwd:new URL('.',import.meta.url),encoding:'utf8'})
   assert.equal(result.status,0,result.stderr)
   assert.equal(result.stdout,'missing-bwrap\nchild-failed\n')
+})
+
+test('worker rejects a modified archive before extraction and keeps the restricted path', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'archive-'))
+  t.after(() => rmSync(cwd, { recursive:true, force:true }))
+  copyFileSync(new URL('./runner.py',import.meta.url), join(cwd,'runner.py'))
+  const script = `
+import runner, pathlib, subprocess
+runner.os.uname = lambda: type('Platform', (), {'machine':'x86_64'})
+runner.os.access = lambda *args: True
+def forbidden(*args, **kwargs):
+    raise AssertionError("unexpected subprocess")
+runner.subprocess.run = forbidden
+runner.SUPPLIED = True
+runner.preflight({})
+assert runner.command(True)[0] == str(runner.LOCAL_BWRAP.absolute())
+runner.ARCHIVE.write_text("bW9kaWZpZWQ=")
+runner.preflight({})
+assert not pathlib.Path("runtime").exists()
+assert runner.command(True)[0] == str(runner.LOCAL_BWRAP.absolute())
+assert "--unshare-all" in runner.command(True)
+`
+  const result = spawnSync('python3',['-S','-c',script],{cwd,encoding:'utf8'})
+  assert.equal(result.status,0,result.stderr)
+  assert.equal(result.stdout,'bad-archive\nbad-archive\n')
+})
+
+test('runtime download rejects tampering, excess size and HTTP failure without credentials', async () => {
+  const { downloadBubblewrap } = await import('./bubblewrap.mjs')
+  for (const [response, expected] of [
+    [new Response('private-marker'), /Checksum mismatch/],
+    [new Response(new Uint8Array(131073)), /Oversized archive/],
+    [new Response(null,{status:404}), /Download failed/]
+  ]) {
+    await assert.rejects(downloadBubblewrap(async (url,options) => {
+      assert.equal(new URL(url).origin,'https://security.debian.org')
+      assert.equal(options.redirect,'error')
+      assert.equal(options.headers,undefined)
+      return response
+    }),expected)
+  }
+  const worker = readFileSync(new URL('./runner.py',import.meta.url),'utf8')
+  const controller = readFileSync(new URL('./bubblewrap.mjs',import.meta.url),'utf8')
+  assert.ok(controller.includes(worker.match(/SHA256 = "([a-f0-9]{64})"/)[1]))
 })

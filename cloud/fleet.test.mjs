@@ -285,3 +285,32 @@ test('isolation check starts at most one worker per provider and stops on a miss
     assert.equal(live.size, 0)
   }
 })
+
+test('supplied archive reaches the restricted probe and namespace denial blocks generation', async () => {
+  const { driver, api, live } = mock(4, {bubblewrap:'fixture-archive'})
+  const create = api.create
+  api.create = async opts => {
+    const box = await create(opts)
+    const write = box.filesystem.writeFile
+    const run = box.runCommand
+    let archive
+    box.filesystem.writeFile = async (path,data) => {
+      if (path === '/tmp/royale/bwrap.deb.b64') archive = data
+      return write(path,data)
+    }
+    box.runCommand = cmd => {
+      if (!cmd.endsWith('preflight')) return run(cmd)
+      assert.ok(cmd.endsWith('--supplied preflight'))
+      assert.equal(archive,'fixture-archive')
+      return {exitCode:0,stdout:'namespace-denied\n',stderr:'private-marker'}
+    }
+    return box
+  }
+  let calls = 0
+  await assert.rejects(driver.prepare(async () => calls++), /Isolation preflight failed/)
+  assert.equal(calls,0)
+  assert.equal(driver.failures.length,4)
+  assert.ok(driver.failures.every(f => f.stage === 'restricted namespace setup denied'))
+  assert.equal(await driver.close(),true)
+  assert.equal(live.size,0)
+})

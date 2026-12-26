@@ -1,4 +1,5 @@
 """Remote supervisor. Only trusted fixtures may use the direct child path."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -29,12 +30,49 @@ def limits():
         resource.setrlimit(kind, (limit, limit))
 
 
+SUPPLIED = False
+PREFLIGHT = False
+LOCAL_BWRAP = Path("runtime/usr/bin/bwrap")
+ARCHIVE = Path("bwrap.deb.b64")
+SHA256 = "08b08c593add4c5510f0198e4478b8a6aeff36df227d33d92bbf8317a4e22723"
+
+
+def unpack_runtime():
+    import base64
+    import hashlib
+
+    if os.uname().machine != "x86_64":
+        return "unsupported-arch"
+    if not os.access("/usr/bin/dpkg-deb", os.X_OK):
+        return "missing-extractor"
+    try:
+        data = base64.b64decode(ARCHIVE.read_bytes(), validate=True)
+        if hashlib.sha256(data).hexdigest() != SHA256:
+            return "bad-archive"
+    except (ValueError, OSError):
+        return "bad-archive"
+    try:
+        # Extract only. No package scripts, package manager changes or sudo.
+        Path("runtime").mkdir(mode=0o700)
+        subprocess.run(["/usr/bin/dpkg-deb", "-x", "-", "runtime"], input=data,
+                       check=True, timeout=5, env={"PATH": "/usr/bin:/bin"},
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        LOCAL_BWRAP.chmod(0o700)
+    except (OSError, subprocess.SubprocessError):
+        return "unpack-failed"
+    return None
+
+
+def bwrap_path():
+    return str(LOCAL_BWRAP.absolute()) if SUPPLIED else "/usr/bin/bwrap"
+
+
 def command(generated):
     if not generated:
         return [sys.executable, "-I", "-S", "-c", CHILD]
     # A failing namespace setup is fatal. No direct execution fallback.
     return [
-        "/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session",
+        bwrap_path(), "--unshare-all", "--die-with-parent", "--new-session",
         "--uid", "65534", "--gid", "65534",
         "--cap-drop", "ALL", "--clearenv", "--ro-bind", "/usr", "/usr",
         "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
@@ -43,11 +81,26 @@ def command(generated):
     ]
 
 
+class NamespaceDenied(Exception):
+    pass
+
+
 def evaluate(source, state, memory, generated):
     payload = json.dumps([source, state, memory]).encode()
-    with tempfile.TemporaryFile() as result:
-        subprocess.run(command(generated), input=payload, stdout=result, stderr=subprocess.DEVNULL,
-                       timeout=2, check=True, preexec_fn=limits, env={}, start_new_session=True)
+    diagnostics = tempfile.TemporaryFile() if PREFLIGHT else nullcontext(subprocess.DEVNULL)
+    with tempfile.TemporaryFile() as result, diagnostics as errors:
+        try:
+            subprocess.run(command(generated), input=payload, stdout=result, stderr=errors,
+                           timeout=2, check=True, preexec_fn=limits, env={}, start_new_session=True)
+        except subprocess.CalledProcessError:
+            if generated and PREFLIGHT:
+                errors.seek(0)
+                detail = errors.read(2048).lower()
+                if b"bwrap:" in detail and any(token in detail for token in
+                                               (b"operation not permitted", b"permission denied",
+                                                b"no permissions to create", b"creating new namespace failed")):
+                    raise NamespaceDenied from None
+            raise
         result.seek(0)
         action, memory = json.load(result)
     if not isinstance(memory, dict) or not isinstance(action, dict):
@@ -83,14 +136,30 @@ def run(state, generated, recover=False):
 
 def preflight(state):
     # Only the controller's baseline goes through this diagnostic path.
-    for tool in ("bwrap", "prlimit", "python3"):
+    if SUPPLIED:
+        error = unpack_runtime()
+        if error:
+            print(error)
+            return
+    if not os.access(bwrap_path(), os.X_OK):
+        print("missing-bwrap")
+        return
+    for tool in ("prlimit", "python3"):
         if not os.access("/usr/bin/" + tool, os.X_OK):
             print("missing-" + tool)
             return
     try:
+        subprocess.run([bwrap_path(), "--version"], env={}, check=True, timeout=2,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        print("runtime-failed")
+        return
+    try:
         run(state, True)
     except subprocess.TimeoutExpired:
         print("child-timeout")
+    except NamespaceDenied:
+        print("namespace-denied")
     except PermissionError:
         print("permission-denied")
     except subprocess.CalledProcessError:
@@ -100,9 +169,17 @@ def preflight(state):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "preflight":
+    args = sys.argv[1:]
+    SUPPLIED = args[:1] == ["--supplied"]
+    if SUPPLIED:
+        args = args[1:]
+    if len(args) != 1 or (SUPPLIED and args[0] == "trusted"):
+        raise ValueError("invalid runtime mode")
+    mode = args[0]
+    PREFLIGHT = mode == "preflight"
+    if PREFLIGHT:
         preflight(json.load(sys.stdin))
         sys.exit(0)
-    if sys.argv[1] not in ("trusted", "generated", "battle"):
+    if mode not in ("trusted", "generated", "battle"):
         raise ValueError("unknown mode")
-    run(json.load(sys.stdin), sys.argv[1] != "trusted", sys.argv[1] == "battle")
+    run(json.load(sys.stdin), mode != "trusted", mode == "battle")

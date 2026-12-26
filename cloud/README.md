@@ -11,6 +11,8 @@ Use a trusted checkout with Node 24, Python 3 and `npm ci --ignore-scripts`. Run
 3. Run `python3 scripts/pilot.py isolation --approve-cost` to test the restricted runtime with handwritten code. This checks the full pilot budget, then starts at most one worker per provider. It stops on the first failure and attempts cleanup. It needs no model key. Passing tests runtime compatibility only.
 4. Once isolation is confirmed, run `python3 scripts/pilot.py hybrid --approve-cost` for a separate match using direct OpenAI inference. It also needs an OpenAI key. Do not proceed after an unresolved or degraded run.
 
+If the image lacks Bubblewrap, add `--supply-bwrap` to the isolation check and use the same flag for hybrid only after that check passes. The controller downloads [Debian's amd64 package](https://packages.debian.org/bookworm/amd64/bubblewrap/download) once before provisioning. Both sides verify its pinned SHA-256. The worker extracts it inside its private workspace without installing packages globally. This requires Linux x86-64, dpkg-deb, compatible libraries and namespace support. Stop on a failed probe. Never disable restrictions to make a match run.
+
 If ComputeSDK rejects `maxPrice` and the comparison returns managed rates, you can add `--accept-local-cap` to a pilot command. Try `python3 scripts/pilot.py plan --accept-local-cap` first. Paid runs still require `--approve-cost`.
 
 This option sends no server price limit. Each run checks fresh managed quotes, holds and balance. Workers start one at a time. A higher rate or unexpected placement stops setup and triggers cleanup. Charges can accrue before that check. Leave the option off if you require a server price limit.
