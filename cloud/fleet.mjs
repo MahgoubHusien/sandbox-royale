@@ -1,3 +1,4 @@
+import { comparePreview, rejected, validationHint } from './diagnose.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -25,6 +26,10 @@ function hourly(rate) {
 export class PlanError extends Error {}
 
 function refusal(code, status) {
+  if (code === 'no_provider_configured') return 'No configured provider. Check managed routing.'
+  if (code === 'market_cap_required') return 'Market requires a price cap.'
+  if (code === 'market_access_required' || code === 'market_lane_not_approved') return 'Market access required.'
+  if (code === 'limit_not_met' || code === 'above_protection_limit') return 'Price limit not met.'
   if (status === 401 || ['unauthorized', 'unauthenticated', 'invalid_api_key'].includes(code))
     return 'Authentication rejected. Check the ComputeSDK key.'
   if (status === 403 || code === 'forbidden') return 'Permission denied. Check project access.'
@@ -39,13 +44,20 @@ function refusal(code, status) {
   return 'No eligible placement confirmed for this size, price and lifetime.'
 }
 
-async function quoteProvider(api, provider, count, ceiling, pilot) {
+async function quoteProvider(api, provider, count, ceiling, pilot, diagnose) {
   let p
   try {
     p = await api.plan({ ...options(provider, ceiling), signal: AbortSignal.timeout(30000) })
   } catch (error) {
     if (['TimeoutError', 'AbortError'].includes(error?.name)) throw new PlanError('Preview timed out.')
     if (error instanceof TypeError && !error.status) throw new PlanError('Network or SDK request failed.')
+    if (rejected(error) && error?.code !== 'dry_run_unsupported') {
+      const reason = refusal(error?.code, error?.status)
+      const hint = validationHint(error)
+      if (!reason.startsWith('Request rejected.')) throw new PlanError(hint + ' · ' + reason)
+      const comparison = diagnose ? await comparePreview(api, options(provider, ceiling)) : ''
+      throw new PlanError([hint, comparison].filter(Boolean).join(' · '))
+    }
     throw new PlanError(refusal(error?.code, error?.status))
   }
   if (p?.ok !== true) throw new PlanError(refusal(p?.reason))
@@ -70,10 +82,10 @@ async function quoteProvider(api, provider, count, ceiling, pilot) {
   return { placement, balance: p.creditBalanceUsd }
 }
 
-export async function plan(api, count, ceiling, pilot = false) {
+export async function plan(api, count, ceiling, pilot = false, diagnose = false) {
   if (![4, 8, 16, 32].includes(count)) throw Error('Invalid fleet size')
   const results = await Promise.allSettled(
-    providers.map(provider => quoteProvider(api, provider, count, ceiling, pilot))
+    providers.map(provider => quoteProvider(api, provider, count, ceiling, pilot, diagnose))
   )
   if (results.some(r => r.status === 'rejected')) {
     const lines = results.map((r, i) => {

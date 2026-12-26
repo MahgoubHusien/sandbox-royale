@@ -85,7 +85,7 @@ async function main() {
     : undefined
   let quote
   try {
-    quote = await plan(api, count, ceiling, Boolean(pilot))
+    quote = await plan(api, count, ceiling, Boolean(pilot), command === 'plan' && Boolean(pilot))
   } catch (error) {
     if (error instanceof PlanError) return fail('Plan stopped before launch.\n' + error.message)
     throw error
