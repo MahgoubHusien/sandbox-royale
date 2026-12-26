@@ -27,7 +27,7 @@ test('pilot allows only bounded direct requests and never refunds a lost respons
   await assert.rejects(send(url,options(64,{messages:'x'.repeat(8192)})),/Invalid/)
   await assert.rejects(send(url,options(64,{model:'other'})),/Invalid/)
   await assert.rejects(send('https://example.com',options(64)),/Invalid/)
-  for (const [cap,n] of [[2048,4],[64,28]]) {
+  for (const [cap,n] of [[4096,4],[64,28]]) {
     for (let i=0;i<n;i++) await assert.rejects(send(url,options(cap)),/lost/)
     await assert.rejects(send(url,options(cap)),/exhausted/)
   }

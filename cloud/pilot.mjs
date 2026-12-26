@@ -3,16 +3,17 @@ const model = 'gpt-5.4-mini'
 const count = 4
 const hourlyCap = 0.5
 const modelAllowance = 0.30
+const strategyTokens = 4096
 const inputBytes = 8192
 const overheadTokens = 256
 
 export function pilotPlan(hybrid) {
   const calls = hybrid ? 8 * count : 0
   const input = calls * (inputBytes + overheadTokens)
-  const output = hybrid ? count * (2048 + 7 * 64) : 0
+  const output = hybrid ? count * (strategyTokens + 7 * 64) : 0
   const modelEstimate = (input * 0.75 + output * 4.50) / 1e6
   if (modelEstimate > modelAllowance) throw Error('Pilot inference exceeds allowance')
-  return { count, model, hourlyCap, calls, modelEstimate, modelAllowance, computeAllowance: 0.50 }
+  return { count, model, hourlyCap, calls, strategyTokens, modelEstimate, modelAllowance, computeAllowance: 0.50 }
 }
 
 export function checkPilotQuote(quote, plan) {
@@ -42,7 +43,7 @@ export function pilotTransport(send = fetch) {
       throw Error('Invalid pilot request')
     }
     const cap = payload.max_completion_tokens
-    if (cap === 2048 && generations < count) generations++
+    if (cap === strategyTokens && generations < count) generations++
     else if (cap === 64 && advice < count * 7) advice++
     else throw Error('Pilot request budget exhausted')
     return send(url,options)

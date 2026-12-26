@@ -91,7 +91,10 @@ async function main() {
   const runId = randomUUID()
   const workers = roster(runId, count)
   const config = pilot
-    ? { model, key: process.env.OPENAI_API_KEY, gateway: 'openai', request: pilotTransport() }
+    ? {
+        model, key: process.env.OPENAI_API_KEY, gateway: 'openai',
+        request: pilotTransport(), strategyTokens: pilot.strategyTokens
+      }
     : undefined
   const inference = command === 'run' && opts.generated
     ? broker({ ...(config ?? modelConfig(process.env)), ids: workers.map(w => w.id), hybrid: opts.hybrid })
@@ -151,7 +154,14 @@ async function main() {
     phase = 'replay verification'
     verify(replay)
   } catch {
-    for (const { provider, stage } of driver.failures) console.error(provider + ' · ' + stage)
+    for (const { provider, stage } of driver.failures) {
+      if (stage !== 'strategy generation') console.error(provider + ' · ' + stage)
+    }
+    const failures = inference?.records.filter(r => r.type === 'generation' && r.status === 'failed') ?? []
+    for (const record of failures) console.error('Strategy generation · ' + record.id + ' · ' + record.reason)
+    if (driver.failures.filter(f => f.stage === 'strategy generation').length > failures.length) {
+      console.error('Strategy generation stopped before a result was recorded.')
+    }
     return fail('Stopped during ' + phase + '. Model slots used: ' + (inference?.records.length ?? 0))
   } finally {
     clean = await driver.close()

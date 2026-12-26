@@ -9,8 +9,8 @@ test('one fixed prompt, explicit model and output budget; truncated source fails
     requests.push(JSON.parse(options.body))
     return Response.json({ choices: [{ finish_reason: 'length', message: { content: 'def decide(' } }] })
   })
-  await assert.rejects(generate(), /Invalid model/)
-  await assert.rejects(generate(), /Invalid model/)
+  await assert.rejects(generate(), /completion token limit/)
+  await assert.rejects(generate(), /completion token limit/)
   assert.deepEqual(requests[0], requests[1])
   assert.equal(requests[0].model, 'fixture-model')
   assert.equal(requests[0].max_completion_tokens, 2048)
@@ -67,4 +67,50 @@ test('ngrok routes both requests to the fixed gateway with its own credential', 
   await b.strategy('a')
   assert.equal(await b.advise({ self: { id: 'a' }, turn: 9 }), 'hunt')
   assert.deepEqual(routes, Array(2).fill(['https://gateway.ngrok.ai/v1/chat/completions','Bearer demo','error']))
+})
+
+test('model failures retain only fixed reasons, consume a slot and never retry', async () => {
+  const marker = 'private-marker'
+  const answer = (content,finish_reason='stop') =>
+    Response.json({choices:[{finish_reason,message:{content}}]})
+  const cases = [
+    [() => new Response(marker,{status:429}), 'rate limit or quota (429)'],
+    [() => new Response(marker,{status:401}), 'authentication rejected (401)'],
+    [() => new Response(marker,{status:503}), 'model service error'],
+    [() => { throw new Error(marker) }, 'model transport failure'],
+    [() => { throw new DOMException(marker,'TimeoutError') }, 'model timeout'],
+    [() => new Response(marker), 'invalid response JSON'],
+    [() => answer(marker,'length'), 'completion token limit reached'],
+    [() => answer(marker,'content_filter'), 'model declined the request'],
+    [() => answer(marker.repeat(700)), 'strategy exceeds 8192 bytes'],
+    [() => answer(marker), 'invalid strategy format'],
+    [() => answer(''), 'missing or incomplete response'],
+    [() => answer('Here\n```py\ndef decide(state,memory): pass\n```'), 'invalid strategy format']
+  ]
+  for (const [response,reason] of cases) {
+    let calls = 0
+    const b = broker({model:'fixture',key:marker,ids:['S01'],request:async () => {
+      calls++
+      return response()
+    }})
+    await assert.rejects(b.strategy('S01'), error => error.message === reason)
+    await assert.rejects(b.strategy('S01'), /slot/)
+    assert.equal(calls,1)
+    assert.deepEqual(b.records,[{id:'S01',turn:0,type:'generation',status:'failed',reason}])
+  }
+})
+
+test('pilot accepts one complete fenced function within the fixed four-call budget', async () => {
+  const {pilotPlan,pilotTransport} = await import('./pilot.mjs')
+  const {model,strategyTokens,modelEstimate,modelAllowance} = pilotPlan(true)
+  assert.equal(strategyTokens,4096)
+  assert.ok(modelEstimate <= modelAllowance)
+  const source = 'def decide(state, memory): return {"type":"wait"}'
+  const ids = ['S01','S02','S03','S04']
+  const b = broker({model,strategyTokens,key:'fixture',ids,request:pilotTransport(async (_,opts) => {
+    assert.equal(JSON.parse(opts.body).max_completion_tokens,4096)
+    return Response.json({choices:[{finish_reason:'stop',message:{content:'```python\n'+source+'\n```'}}]})
+  })})
+  assert.deepEqual(await Promise.all(ids.map(b.strategy)),ids.map(() => source))
+  assert.ok(b.records.every(r => r.status === 'ok' && !('reason' in r)))
 })
