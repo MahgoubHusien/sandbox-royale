@@ -198,39 +198,47 @@ function parse(result, obs) {
   return value
 }
 
-export async function cleanup(api, worker, attempts = 4) {
+export async function cleanup(api, worker, attempts = 4, timeoutMs = 60_000) {
+  // The SDK has no cancellation parameter for these calls. Race each await
+  // separately so a late response cannot resume cleanup or change the journal.
+  const end = performance.now() + timeoutMs
+  function call(start) {
+    const remaining = end - performance.now()
+    if (remaining <= 0) throw Error('Cleanup deadline')
+    return deadline(start(), remaining)
+  }
   if (worker.state === 'new' || worker.state === 'destroyed') return
   if (!worker.handle) {
     // Unknown create outcomes must never trigger a second create.
     const matches = []
-    for (const box of await api.list()) {
-      if ((await box.getInfo()).metadata?.label === worker.label) matches.push(box)
+    for (const box of await call(() => api.list())) {
+      if ((await call(() => box.getInfo())).metadata?.label === worker.label) matches.push(box)
     }
     if (matches.length !== 1) throw Error('Unknown create outcome')
     worker.handle = matches[0].instanceId
   }
-  const current = await api.getById(worker.handle)
+  const current = await call(() => api.getById(worker.handle))
   if (current) {
-    const info = await current.getInfo()
+    const info = await call(() => current.getInfo())
     if (info.metadata?.label !== worker.label) throw Error('Ownership mismatch')
-    if (info.status !== 'stopped') await api.destroy(worker.handle)
+    if (info.status !== 'stopped') await call(() => api.destroy(worker.handle))
   }
   for (let n = 0; n < attempts; n++) {
-    const box = await api.getById(worker.handle)
+    const box = await call(() => api.getById(worker.handle))
     if (box) {
-      const info = await box.getInfo()
+      const info = await call(() => box.getInfo())
       if (info.metadata?.label !== worker.label) throw Error('Ownership mismatch')
       if (info.status === 'stopped' && info.metadata?.platformStatus === 'destroyed') {
         worker.state = 'destroyed'
         return
       }
     }
-    if (n + 1 < attempts) await sleep(500 * (n + 1))
+    if (n + 1 < attempts) await call(() => sleep(500 * (n + 1)))
   }
   throw Error('Terminal status unconfirmed')
 }
 
-export function fleet({ api, workers, checkpoint, ceiling, signal, advise, managedQuote, bubblewrap, turnMs = 6000 }) {
+export function fleet({ api, workers, checkpoint, ceiling, signal, advise, managedQuote, bubblewrap, turnMs = 6000, cleanupMs = 60_000 }) {
   const rates = new Map()
   if (managedQuote) {
     if (!managedQuote.localCap || ceiling !== 0.5 || workers.length !== 4 || managedQuote.ttlMs !== ttlMs) {
@@ -410,21 +418,42 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, advise, manag
     return Object.fromEntries(results)
   }
 
-  async function retire(id) {
+  // Retire at the elimination turn. Provider confirmation may arrive many
+  // turns later. Keep at most four active cleanup jobs across the fleet.
+  const pending = []
+  const drains = []
+  let active = 0
+
+  async function drain() {
+    active++
+    try {
+      while (pending.length) {
+        const worker = pending.shift()
+        try {
+          await cleanup(api, worker, 4, cleanupMs)
+        } catch {
+          worker.state = 'unresolved'
+        }
+        record(worker, worker.state)
+      }
+    } finally {
+      active--
+    }
+  }
+
+  function retire(id) {
     const worker = workers.find(w => w.id === id)
-    if (['destroyed', 'destroying', 'new'].includes(worker.state)) return
+    if (['destroyed', 'destroying', 'unresolved', 'new'].includes(worker.state)) return
+    blocked.add(id)
     worker.state = 'destroying'
     record(worker, 'destroying')
-    try {
-      await cleanup(api, worker)
-    } catch {
-      worker.state = 'unresolved'
-    }
-    record(worker, worker.state)
+    pending.push(worker)
+    if (active < 4) drains.push(drain())
   }
 
   async function close() {
-    await batches(workers, worker => retire(worker.id))
+    for (const worker of workers) retire(worker.id)
+    await Promise.all(drains)
     return !persistenceFailed && workers.every(w => w.state === 'destroyed' || w.state === 'new')
   }
   return { prepare, probeIsolation, failures, decide, retire, close, lifecycle, execution, recoveries }

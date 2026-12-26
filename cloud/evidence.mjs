@@ -76,6 +76,7 @@ function inspectRecords(replay, workers, issues, metrics) {
 
   const placements = { e2b: 0, modal: 0 }
   let destroyed = 0
+  let maxTeardownMs = 0
   for (const [i, { id }] of roster.entries()) {
     const provider = i % 2 === 0 ? 'e2b' : 'modal'
     const worker = workers.find(w => w.id === id)
@@ -96,10 +97,15 @@ function inspectRecords(replay, workers, issues, metrics) {
     const death = frames.find(frame => frame.events.some(e => e.type === 'death' && e.target === id))
     const end = death?.turn ?? metrics.turns
     const events = lifecycle.filter(e => e.id === id)
+    const [ready, start, finish] = events
     if (worker.state === 'destroyed' && events.length === 3 &&
-        ['ready', 'destroying', 'destroyed'].every((type, j) => events[j].type === type &&
-          events[j].provider === provider && events[j].turn === (j === 0 ? 0 : end))) {
+        events.every(e => e.provider === provider) && ready.type === 'ready' && ready.turn === 0 &&
+        start.type === 'destroying' && start.turn === end && finish.type === 'destroyed' &&
+        Number.isInteger(finish.turn) && finish.turn >= end && finish.turn <= metrics.turns) {
       destroyed++
+      if (timestamp(finish.ms) && timestamp(start.ms)) {
+        maxTeardownMs = Math.max(maxTeardownMs, finish.ms - start.ms)
+      }
     } else issues.add('lifecycle-or-cleanup-mismatch')
   }
   if (lifecycle.some((e, i) => !timestamp(e.ms) || e.ms > 900000 ||
@@ -108,6 +114,10 @@ function inspectRecords(replay, workers, issues, metrics) {
   } else {
     metrics.elapsedMs = lifecycle.at(-1).ms
     metrics.allReadyMs = lifecycle[count - 1].ms
+    if (destroyed === count) {
+      metrics.maxTeardownMs = maxTeardownMs
+      metrics.finalCleanupWaitMs = metrics.elapsedMs - lifecycle.findLast(e => e.type === 'destroying').ms
+    }
   }
   if (handles.size !== count) issues.add('missing-or-duplicate-handle')
   Object.assign(metrics, { placements, destroyed, distinctHandles: handles.size, distinctStrategies: strategies.size })

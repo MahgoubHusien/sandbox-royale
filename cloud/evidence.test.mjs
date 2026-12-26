@@ -165,3 +165,25 @@ test('old and new fallback records count the switching turn and remain disqualif
   delete replay.recoveries
   assert.deepEqual(bind(data).issues,['missing-recovery-record'])
 })
+
+test('teardown may finish later but must start at elimination and finish within the match', async () => {
+  const data = await fixture(true)
+  const { lifecycle, frames } = data.replay
+  const end = frames.length - 1
+  const start = lifecycle.find(e => e.type === 'destroying' && e.turn < end)
+  assert.ok(start)
+  const index = lifecycle.findIndex(e => e.id === start.id && e.type === 'destroyed')
+  const [finish] = lifecycle.splice(index, 1)
+  finish.ms = lifecycle.at(-1).ms + 36000
+  finish.turn = end
+  lifecycle.push(finish)
+  const report = bind(data)
+  assert.deepEqual(report.issues, [])
+  assert.equal(report.metrics.maxTeardownMs, finish.ms - start.ms)
+  assert.ok(report.metrics.finalCleanupWaitMs >= 36000)
+  finish.turn = end + 1
+  assert.equal(bind(data).passed, false)
+  finish.turn = end
+  start.turn++
+  assert.equal(bind(data).passed, false)
+})

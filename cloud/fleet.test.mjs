@@ -332,3 +332,71 @@ test('controller records the first fallback turn and filters worker diagnostics'
   ])
   assert.equal(await driver.close(),true)
 })
+
+test('elimination releases the next turn while close waits for terminal confirmation', async () => {
+  const { api, driver, workers, live } = mock()
+  await driver.prepare()
+  const gate = Promise.withResolvers()
+  const destroy = api.destroy
+  const calls = []
+  api.destroy = async id => {
+    calls.push(id)
+    if (id === workers[0].handle) await gate.promise
+    return destroy(id)
+  }
+  const observe = turn => ({ self: { id: 'S02' }, turn })
+  await driver.decide([observe(1)], 1)
+  assert.equal(driver.retire('S01'), undefined)
+  driver.retire('S01')
+  assert.equal((await driver.decide([observe(2)], 2)).S02.status, 'ok')
+  assert.equal(workers[0].state, 'destroying')
+  let settled = false
+  const close = driver.close().then(clean => { settled = true; return clean })
+  await sleep(0)
+  assert.equal(settled, false)
+  gate.resolve()
+  assert.equal(await close, true)
+  assert.equal(live.size, 0)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(driver.lifecycle.filter(e => e.id === 'S01').map(e => e.turn), [0,1,2])
+})
+
+test('eight simultaneous retirements are bounded and a failed deletion stays unresolved', async () => {
+  const { driver, workers, api } = mock(8)
+  await driver.prepare()
+  let active = 0, max = 0, calls = 0
+  const destroy = api.destroy
+  api.destroy = async id => {
+    calls++
+    max = Math.max(++active, max)
+    await sleep(0)
+    active--
+    if (id === workers[1].handle) throw Error('failed')
+    return destroy(id)
+  }
+  for (const worker of workers) driver.retire(worker.id)
+  assert.equal(await driver.close(), false)
+  assert.equal(await driver.close(), false)
+  assert.equal(max, 4)
+  assert.equal(calls, 8)
+  assert.equal(workers[1].state, 'unresolved')
+  assert.equal(workers.filter(w => w.state === 'destroyed').length, 7)
+})
+
+test('stalled lookups free their slots and late replies cannot trigger deletion', async () => {
+  const { driver, api, live, workers } = mock(8, { cleanupMs: 60 })
+  await driver.prepare()
+  const stalled = Promise.withResolvers()
+  const get = api.getById
+  const handles = workers.slice(0,4).map(w => w.handle)
+  api.getById = async id => {
+    if (handles.includes(id)) await stalled.promise
+    return get(id)
+  }
+  assert.equal(await driver.close(), false)
+  assert.ok(workers.slice(4).every(w => w.state === 'destroyed'))
+  stalled.resolve()
+  await sleep(5)
+  assert.ok(workers.slice(0,4).every(w => w.state === 'unresolved'))
+  assert.ok(handles.every(id => !live.get(id).gone))
+})
