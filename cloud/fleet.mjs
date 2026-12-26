@@ -1,4 +1,4 @@
-import { comparePreview, rejected, validationHint } from './diagnose.mjs'
+import { comparePreview, pricingRejected, rejected, validationHint } from './diagnose.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -16,10 +16,13 @@ function options(provider, ceiling) {
 }
 
 function hourly(rate) {
-  if (!Number.isFinite(rate?.usd) || rate.usd < 0 || !Object.hasOwn(costPerSecond, rate.per)) {
+  if (!Number.isFinite(rate?.usd) || rate.usd < 0 ||
+      typeof rate.per !== 'string' || !Object.hasOwn(costPerSecond, rate.per)) {
     throw Error('Rate unavailable')
   }
-  return rate.usd * 3600 / costPerSecond[rate.per]
+  const value = rate.usd * 3600 / costPerSecond[rate.per]
+  if (!Number.isFinite(value)) throw Error('Rate unavailable')
+  return value
 }
 
 // Only fixed, locally controlled messages may cross the CLI boundary.
@@ -44,10 +47,9 @@ function refusal(code, status) {
   return 'No eligible placement confirmed for this size, price and lifetime.'
 }
 
-async function quoteProvider(api, provider, count, ceiling, pilot, diagnose) {
-  let p
+async function preview(api, request, diagnose) {
   try {
-    p = await api.plan({ ...options(provider, ceiling), signal: AbortSignal.timeout(30000) })
+    return { p: await api.plan({ ...request, signal: AbortSignal.timeout(30000) }) }
   } catch (error) {
     if (['TimeoutError', 'AbortError'].includes(error?.name)) throw new PlanError('Preview timed out.')
     if (error instanceof TypeError && !error.status) throw new PlanError('Network or SDK request failed.')
@@ -55,14 +57,30 @@ async function quoteProvider(api, provider, count, ceiling, pilot, diagnose) {
       const reason = refusal(error?.code, error?.status)
       const hint = validationHint(error)
       if (!reason.startsWith('Request rejected.')) throw new PlanError(hint + ' · ' + reason)
-      const comparison = diagnose ? await comparePreview(api, options(provider, ceiling)) : ''
+      if (diagnose && request.maxPrice && pricingRejected(error)) {
+        // Remove only the order cap. Never use this request for creation.
+        const managed = { ...request }
+        delete managed.maxPrice
+        try {
+          const { p } = await preview(api, managed, false)
+          return { p, diagnostic: true }
+        } catch (retry) {
+          if (!(retry instanceof PlanError)) throw retry
+          throw new PlanError(hint + ' · Without maxPrice: ' + retry.message)
+        }
+      }
+      const comparison = diagnose ? await comparePreview(api, request) : ''
       throw new PlanError([hint, comparison].filter(Boolean).join(' · '))
     }
     throw new PlanError(refusal(error?.code, error?.status))
   }
+}
+
+async function quoteProvider(api, provider, count, ceiling, pilot, diagnose) {
+  const { p, diagnostic } = await preview(api, options(provider, ceiling), pilot && diagnose)
   if (p?.ok !== true) throw new PlanError(refusal(p?.reason))
   if (p.placement?.provider !== provider) throw new PlanError('Requested provider was not confirmed.')
-  if (p.placement.source === 'own-key') throw new PlanError('Expected a managed placement.')
+  if (p.placement.source === 'own-key' || (diagnostic && p.placement.source !== 'house')) throw new PlanError('Expected a managed placement.')
   let perHour
   try {
     perHour = hourly(p.rate)
@@ -79,7 +97,12 @@ async function quoteProvider(api, provider, count, ceiling, pilot, diagnose) {
     if (!Number.isFinite(estimate) || estimate < 0) throw new PlanError('Invalid provider estimate.')
     placement.estimateEachUsd = Math.max(estimate, perHour / 4)
   }
-  return { placement, balance: p.creditBalanceUsd }
+  return { placement, balance: p.creditBalanceUsd, diagnostic }
+}
+
+function quoteLabel({ placement, diagnostic }) {
+  const mode = diagnostic ? 'Preview without maxPrice' : 'Quote accepted'
+  return mode + ' · $' + placement.perHour + '/hour per worker'
 }
 
 export async function plan(api, count, ceiling, pilot = false, diagnose = false) {
@@ -89,7 +112,7 @@ export async function plan(api, count, ceiling, pilot = false, diagnose = false)
   )
   if (results.some(r => r.status === 'rejected')) {
     const lines = results.map((r, i) => {
-      const detail = r.status === 'fulfilled' ? 'Quote accepted.'
+      const detail = r.status === 'fulfilled' ? quoteLabel(r.value)
         : r.reason instanceof PlanError ? r.reason.message : 'Preview failed.'
       return providers[i] + ' · ' + detail
     })
@@ -105,6 +128,13 @@ export async function plan(api, count, ceiling, pilot = false, diagnose = false)
     if (reserved > available) throw new PlanError('Insufficient available funds for all four workers.')
   }
   const atQuotedRatesUsd = placements.reduce((sum, p) => sum + p.perHour * p.quantity / 4, 0)
+  if (results.some(r => r.value.diagnostic)) {
+    throw new PlanError([
+      ...results.map(r => r.value.placement.provider + ' · ' + quoteLabel(r.value)),
+      'Four workers for 15 minutes at quoted rates: $' + atQuotedRatesUsd.toFixed(4),
+      'Paid launch blocked. ComputeSDK rejected the capped request.'
+    ].join('\n'))
+  }
   return { placements, ttlMs, atQuotedRatesUsd, worstComputeUsd: ceiling && ceiling * count / 4 }
 }
 

@@ -18,15 +18,24 @@ export function rejected(error) {
     (error?.status == null && error?.code === 'invalid_argument')
 }
 
-export function validationHint(error) {
-  const origin = error.status === 400 ? 'HTTP 400' : error.status === 422 ? 'HTTP 422' : 'SDK validation'
+function validationFields(error) {
   let detail = ''
   try {
     detail = JSON.stringify([error.message, error.details, error.body]).slice(0, 8192)
   } catch {
     // Unexpected error structures should still yield the safe status.
   }
-  const hints = fields.filter(([, pattern]) => pattern.test(detail)).map(([name]) => name)
+  return fields.filter(([, pattern]) => pattern.test(detail)).map(([name]) => name)
+}
+
+export function pricingRejected(error) {
+  const names = validationFields(error)
+  return names.includes('maxPrice') && names.includes('orderType')
+}
+
+export function validationHint(error) {
+  const origin = error.status === 400 ? 'HTTP 400' : error.status === 422 ? 'HTTP 422' : 'SDK validation'
+  const hints = validationFields(error)
   return origin + (hints.length ? ' · mentions ' + hints.join(', ') : ' · no field identified')
 }
 
@@ -35,7 +44,7 @@ export function validationHint(error) {
 export async function comparePreview(api, options) {
   const variants = []
   if (options.maxPrice) variants.push(['explicit limit order', { ...options, orderType: 'limit' }])
-  for (const key of ['minLifetimeMs', 'byok', 'size']) {
+  for (const key of ['minLifetimeMs', 'size']) {
     const variant = { ...options }
     delete variant[key]
     variants.push(['without ' + key, variant])
