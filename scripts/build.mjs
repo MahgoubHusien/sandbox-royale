@@ -21,7 +21,8 @@ const { outputFiles } = await build({
 const html = read('web/index.html')
   .replace('/*STYLE*/', () => read('web/style.css'))
   .replace('/*SCRIPT*/', () => outputFiles[0].text.replace(/<\/script/gi, '<\\/script'))
-mkdirSync('dist', { recursive: true })
-writeFileSync('dist/index.html', html + '<!-- ' + read('node_modules/three/LICENSE') + ' -->')
-writeFileSync('dist/match.json', JSON.stringify(replay))
-console.log('Built dist/index.html ·', replay.mode, '· seed', replay.seed)
+const output = process.env.ROYALE_OUTPUT || 'dist'
+mkdirSync(output, { recursive: true })
+writeFileSync(join(output, 'index.html'), html + '<!-- ' + read('node_modules/three/LICENSE') + ' -->')
+writeFileSync(join(output, 'match.json'), JSON.stringify(replay))
+console.log('Built replay ·', replay.mode, '· seed', replay.seed)

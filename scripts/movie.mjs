@@ -1,9 +1,12 @@
+import { join } from 'node:path'
 import { openViewer } from './browser.mjs'
 import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-const { frames } = JSON.parse(readFileSync('dist/match.json'))
+const output = process.env.ROYALE_OUTPUT || 'dist'
+const { frames } = JSON.parse(readFileSync(join(output, 'match.json')))
 const fps = Number(process.env.FPS || 24)
+if (!Number.isInteger(fps) || fps < 1 || fps > 60) throw Error('FPS must be 1–60')
 const { page, browser } = await openViewer(1280, 720, true)
 const ff = spawn(
   'ffmpeg',
@@ -27,7 +30,7 @@ const ff = spawn(
     '17',
     '-movflags',
     '+faststart',
-    'dist/royale.mp4'
+    join(output, 'royale.mp4')
   ],
   { stdio: ['pipe', 'inherit', 'inherit'] }
 )

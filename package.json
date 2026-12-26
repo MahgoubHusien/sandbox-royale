@@ -14,6 +14,7 @@
     "check-replay": "node engine/cli.mjs verify",
     "sweep": "node engine/sweep.mjs",
     "movie": "node scripts/movie.mjs",
+    "render": "node scripts/render.mjs",
     "smoke": "node scripts/smoke.mjs",
     "fleet": "node cloud/cli.mjs"
   },
