@@ -563,3 +563,19 @@ test('a late setup write cannot resume provisioning after shutdown', async () =>
   await sleep(0)
   assert.equal(writes, 1)
 })
+
+test('a sixteen-worker turn cannot borrow from the four-minute cleanup reserve', async t => {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const { driver, live } = mock(16, { advise: async () => {
+    now = 655_000
+    return 'balanced'
+  } })
+  await driver.prepare()
+  const views = turn => [{ self: { id: 'S01' }, turn }]
+  for (let turn = 1; turn <= 8; turn++) await driver.decide(views(turn), turn)
+  now = 653_000
+  await assert.rejects(driver.decide(views(9), 9), /Match stopped/)
+  assert.equal(await driver.close(), true)
+  assert.equal(live.size, 0)
+})

@@ -285,8 +285,8 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
   let turn = 0
   let persistenceFailed = false
 
-  function checkTime() {
-    if (persistenceFailed || signal?.aborted || elapsed() >= stopAt) throw Error('Match stopped')
+  function checkTime(requiredMs = 0) {
+    if (persistenceFailed || signal?.aborted || elapsed() + requiredMs >= stopAt) throw Error('Match stopped')
   }
 
   // Race individual operations so a late result cannot resume setup after cleanup.
@@ -444,16 +444,19 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
   }
 
   async function decide(observations, next) {
-    checkTime()
+    checkTime(turnMs)
     if (next !== turn + 1) throw Error('Out-of-order round')
     turn = next
     // Wait for all advice before starting the shared decision deadline.
     if (advise && next >= 9 && next % 8 === 1) {
+      // Keep the entire decision window available even on advice turns.
+      const remaining = stopAt - elapsed() - turnMs
+      if (remaining <= 0) throw Error('Match stopped')
       await Promise.all(observations.map(async obs => {
         const id = obs.self.id
-        if (!blocked.has(id)) stances.set(id, await advise(obs))
+        if (!blocked.has(id)) stances.set(id, await deadline(advise(obs), remaining))
       }))
-      checkTime()
+      checkTime(turnMs)
     }
     const start = performance.now()
     const ms = () => Math.ceil(performance.now() - start)
