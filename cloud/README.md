@@ -19,20 +19,28 @@ This option sends no server price limit. Each run checks fresh managed quotes, h
 
 Each paid invocation requests 15 minutes per sandbox and checks a combined $0.50 compute allowance before creating workers. The hybrid pilot allows four strategy calls of up to 4,096 completion tokens each and up to 28 stance calls of 64 tokens each. An incomplete strategy stops setup. Failure labels exclude response bodies and generated code. No automatic retries. Its $0.30 model allowance assumes GPT-5.4 mini at $0.75 per million input tokens and $4.50 per million output tokens. Requests are limited to 8 KiB each with a 256-token overhead estimate. Confirm current rates before use.
 
-## Eight-fighter pilot
+## Scale to eight or sixteen fighters
 
-After a clean four-worker hybrid match, confirm the last run is closed and check remaining credits. Preview the new quotes first.
+Confirm the smaller match passed and all workers closed. Check remaining credits. Use `--count 8` for the first scale test, then preview sixteen before paying for a new run.
 
 ```sh
-python3 scripts/pilot.py plan --count 8 --accept-local-cap
-python3 scripts/pilot.py hybrid --count 8 --approve-cost --accept-local-cap --supply-bwrap
+python3 scripts/pilot.py plan --count 16 --accept-local-cap
 ```
 
-The paid command repeats the quote checks and requests four workers each on E2B and Modal. Each worker gets 15 minutes from creation. The controller allows $1.00 for compute and $0.60 for up to eight generation and 56 advice requests. Local checks cannot stop charges before placement validation. The separate isolation test still probes just one worker per provider.
+| Fighters | E2B / Modal | Compute allowance | Model allowance | Generation / advice limits |
+| --- | --- | --- | --- | --- |
+| 8 | 4 / 4 | $1.00 | $0.60 | 8 / 56 |
+| 16 | 8 / 8 | $2.00 | $1.20 | 16 / 112 |
+
+Check both quotes. The paid command repeats the checks. Each sandbox gets 15 minutes from creation. Local checks cannot prevent charges before placement validation. The isolation test still probes one worker per provider.
+
+```sh
+python3 scripts/pilot.py hybrid --count 16 --approve-cost --accept-local-cap --supply-bwrap
+```
 
 Strategy setup runs in batches of four after all workers pass the restricted baseline. Each worker tests its candidate against its filtered opening view, then resets memory before play. A failed batch stops setup and triggers cleanup for the entire fleet. Probe errors are diagnostic hints. No model retries or fallback fighters are allowed during setup.
 
-Eliminations start background cleanup. The controller waits for confirmations at shutdown. Compare `maxTeardownMs` and `finalCleanupWaitMs`, then check all eight handles were destroyed. A timeout or an ownership mismatch leaves the run unresolved.
+Eliminations start background cleanup. The controller waits for confirmations at shutdown. Compare `maxTeardownMs` and `finalCleanupWaitMs`, then check every handle was destroyed. With sixteen workers, the controller stops starting setup operations and turns after eleven minutes to leave four minutes for cleanup. Four deletions can run at a time with a 60-second deadline each. An in-flight request can still finish later. A timeout or an ownership mismatch leaves the run unresolved.
 
 These are per-run checks. They cannot cap the account bill, taxes, top-ups, provider overruns or repeated launches. Set provider spending controls separately. Keep private run IDs for cleanup. Build the replay only after checking the report with `npm run build -- runs/<id>/match.json`, replacing the placeholder with the run ID.
 
