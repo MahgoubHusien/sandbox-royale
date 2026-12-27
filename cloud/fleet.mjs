@@ -7,6 +7,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 const runner = readFileSync(new URL('./runner.py', import.meta.url), 'utf8')
 export const baseline = readFileSync(new URL('./trusted.py', import.meta.url), 'utf8')
 const ttlMs = 900_000
+const cleanupConcurrency = 4
+
+// Leave time for every queue wave if the entire fleet retires at once.
+export function cleanupReserveMs(count, cleanupMs) {
+  return Math.max(120_000, Math.ceil(count / cleanupConcurrency) * cleanupMs)
+}
+
 const providers = ['e2b', 'modal']
 const costPerSecond = { second: 1, minute: 60, hour: 3600 }
 
@@ -176,11 +183,6 @@ function decideCommand(obs, mode, bubblewrap) {
   return 'cd /tmp/royale && echo ' + input + ' | base64 -d | python3 -I -S runner.py ' + runtime + mode
 }
 
-async function install(box, id, source) {
-  await box.filesystem.writeFile('/tmp/royale/strategy.py', source)
-  await box.filesystem.writeFile('/tmp/royale/memory.json', JSON.stringify({ id, turn: 0, memory: {} }))
-}
-
 // Diagnostics are untrusted. Never forward arbitrary worker text.
 const probeFailures = new Map([
   ['syntax', 'strategy syntax error'],
@@ -254,7 +256,7 @@ export async function cleanup(api, worker, attempts = 4, timeoutMs = 60_000) {
   throw Error('Terminal status unconfirmed')
 }
 
-export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, advise, managedQuote, bubblewrap, turnMs = 6000, cleanupMs = 60_000 }) {
+export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, advise, managedQuote, bubblewrap, turnMs = 6000, cleanupMs = 60_000, setupMs = 75_000 }) {
   const opening = initial(workers.length, seed)
   const rates = new Map()
   if (managedQuote) {
@@ -270,6 +272,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
       rates.set(provider, rate)
     }
   }
+  const stopAt = ttlMs - cleanupReserveMs(workers.length, cleanupMs)
   const started = performance.now()
   const elapsed = () => Math.round(performance.now() - started)
   const boxes = new Map()
@@ -282,7 +285,19 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
   let persistenceFailed = false
 
   function checkTime() {
-    if (persistenceFailed || signal?.aborted || elapsed() >= ttlMs - 120_000) throw Error('Match stopped')
+    if (persistenceFailed || signal?.aborted || elapsed() >= stopAt) throw Error('Match stopped')
+  }
+
+  // Race individual operations so a late result cannot resume setup after cleanup.
+  function setupCall(start) {
+    checkTime()
+    const remaining = Math.min(setupMs, stopAt - elapsed())
+    if (remaining <= 0) throw Error('Setup deadline')
+    return deadline(start(remaining), remaining)
+  }
+
+  function upload(box, file, value) {
+    return setupCall(() => box.filesystem.writeFile('/tmp/royale/' + file, value))
   }
 
   function record(worker, type) {
@@ -323,33 +338,34 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
       const { id, label, provider } = worker
       worker.state = 'pending'
       checkpoint()
-      const box = await api.create({ ...options(provider, managedQuote ? undefined : ceiling), label, idempotencyKey: label,
-        signal: AbortSignal.timeout(75_000) })
+      const box = await setupCall(ms => api.create({ ...options(provider, managedQuote ? undefined : ceiling), label, idempotencyKey: label,
+        signal: AbortSignal.timeout(ms) }))
       worker.handle = box.instanceId
       stages.set(worker, 'creation checkpoint')
       checkpoint()
       stages.set(worker, 'placement and rate validation')
-      const info = await box.getInfo()
+      const info = await setupCall(() => box.getInfo())
       const meta = info.metadata
       if (!worker.handle || info.status !== 'running' || info.timeout !== ttlMs ||
           meta?.provider !== provider || meta.label !== label || meta.secrets?.length ||
           (managedQuote && meta.placement?.source !== 'house') ||
           hourly(meta.placement?.rate) > (rates.get(provider) ?? ceiling)) throw Error('Placement, lifetime or price mismatch')
       stages.set(worker, 'workspace setup')
-      if ((await box.runCommand('mkdir -m 700 /tmp/royale', { timeout: 5000 })).exitCode !== 0) {
+      if ((await setupCall(() => box.runCommand('mkdir -m 700 /tmp/royale', { timeout: 5000 }))).exitCode !== 0) {
         throw Error('Workspace setup failed')
       }
       boxes.set(id, box)
-      await box.filesystem.writeFile('/tmp/royale/runner.py', runner)
-      await box.filesystem.writeFile('/tmp/royale/baseline.py', baseline)
+      await upload(box, 'runner.py', runner)
+      await upload(box, 'baseline.py', baseline)
       if (generated && bubblewrap) {
         stages.set(worker, 'restricted runtime upload')
-        await box.filesystem.writeFile('/tmp/royale/bwrap.deb.b64', bubblewrap)
+        await upload(box, 'bwrap.deb.b64', bubblewrap)
       }
-      await install(box, id, baseline)
+      await upload(box, 'strategy.py', baseline)
+      await upload(box, 'memory.json', JSON.stringify({ id, turn: 0, memory: {} }))
       const obs = openingView(id)
       stages.set(worker, generated ? 'restricted baseline probe' : 'baseline probe')
-      const result = await box.runCommand(decideCommand(obs, generated ? 'preflight' : 'trusted', bubblewrap), { timeout: bubblewrap ? 15000 : 5000 })
+      const result = await setupCall(() => box.runCommand(decideCommand(obs, generated ? 'preflight' : 'trusted', bubblewrap), { timeout: bubblewrap ? 15000 : 5000 }))
       if (generated && result.exitCode === 0) {
         const issues = new Map([
           ['unsupported-arch', 'Bubblewrap archive requires Linux amd64'],
@@ -394,17 +410,17 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
       checkTime()
       const { id, provider } = worker
       const box = boxes.get(id)
-      const source = generated ? await generate(id) : baseline
+      const source = generated ? await setupCall(() => generate(id)) : baseline
       const digest = createHash('sha256').update(source).digest('hex')
       const kind = generated ? 'generated' : 'trusted'
       stages.set(worker, 'strategy upload')
-      await box.filesystem.writeFile('/tmp/royale/strategy.py', source)
+      await upload(box, 'strategy.py', source)
       stages.set(worker, 'strategy memory initialization')
       const empty = JSON.stringify({ id, turn: 0, memory: {} })
-      await box.filesystem.writeFile('/tmp/royale/memory.json', empty)
+      await upload(box, 'memory.json', empty)
       const obs = openingView(id)
       stages.set(worker, 'strategy probe command')
-      const result = await box.runCommand(decideCommand(obs, kind, bubblewrap), { timeout: 5000 })
+      const result = await setupCall(() => box.runCommand(decideCommand(obs, kind, bubblewrap), { timeout: 5000 }))
       stages.set(worker, 'strategy probe response')
       if (generated && result.exitCode === 0 && result.stdout.length <= 1024) {
         const issue = probeFailures.get(result.stdout.trim())
@@ -418,7 +434,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
       stages.set(worker, 'invalid strategy action')
       if (sanitize({status: 'ok', action: probe.action}).status !== 'ok') throw Error('Invalid probe action')
       stages.set(worker, 'strategy memory reset')
-      await box.filesystem.writeFile('/tmp/royale/memory.json', empty)
+      await upload(box, 'memory.json', empty)
       stages.set(worker, 'ready checkpoint')
       worker.state = 'ready'
       execution.push({ id, provider, digest, kind })
@@ -495,7 +511,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
     worker.state = 'destroying'
     record(worker, 'destroying')
     pending.push(worker)
-    if (active < 4) drains.push(drain())
+    if (active < cleanupConcurrency) drains.push(drain())
   }
 
   async function close() {

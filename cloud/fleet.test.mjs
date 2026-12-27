@@ -361,8 +361,16 @@ test('elimination releases the next turn while close waits for terminal confirma
   assert.deepEqual(driver.lifecycle.filter(e => e.id === 'S01').map(e => e.turn), [0,1,2])
 })
 
-test('eight simultaneous retirements are bounded and a failed deletion stays unresolved', async () => {
-  const { driver, workers, api } = mock(8)
+test('reserve accounts for all cleanup waves within the sandbox lifetime', async () => {
+  const { cleanupReserveMs } = await import('./fleet.mjs')
+  assert.equal(cleanupReserveMs(4, 60_000), 120_000)
+  assert.equal(cleanupReserveMs(8, 60_000), 120_000)
+  assert.equal(cleanupReserveMs(16, 60_000), 240_000)
+  assert.equal(cleanupReserveMs(32, 60_000), 480_000)
+})
+
+for (const count of [8, 16]) test(`${count} simultaneous retirements are bounded and a failed deletion stays unresolved`, async () => {
+  const { driver, workers, api } = mock(count)
   await driver.prepare()
   let active = 0, max = 0, calls = 0
   const destroy = api.destroy
@@ -378,9 +386,9 @@ test('eight simultaneous retirements are bounded and a failed deletion stays unr
   assert.equal(await driver.close(), false)
   assert.equal(await driver.close(), false)
   assert.equal(max, 4)
-  assert.equal(calls, 8)
+  assert.equal(calls, count)
   assert.equal(workers[1].state, 'unresolved')
-  assert.equal(workers.filter(w => w.state === 'destroyed').length, 7)
+  assert.equal(workers.filter(w => w.state === 'destroyed').length, count - 1)
 })
 
 test('stalled lookups free their slots and late replies cannot trigger deletion', async () => {
@@ -527,4 +535,26 @@ test('a bad first-batch candidate stops generation, preserves privacy and closes
     assert.ok(await driver.close())
     assert.equal(live.size,0)
   }
+})
+
+test('a late setup write cannot resume provisioning after shutdown', async () => {
+  const { api, driver, live } = mock(16, { setupMs: 50 })
+  const create = api.create
+  let release
+  let writes = 0
+  api.create = async opts => {
+    const box = await create(opts)
+    if (opts.label.endsWith('S16')) {
+      box.filesystem.writeFile = async () => {
+        if (++writes === 1) await new Promise(resolve => { release = resolve })
+      }
+    }
+    return box
+  }
+  await assert.rejects(driver.prepare(), /workspace setup/)
+  assert.equal(await driver.close(), true)
+  assert.equal(live.size, 0)
+  release()
+  await sleep(0)
+  assert.equal(writes, 1)
 })
