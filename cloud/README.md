@@ -101,3 +101,21 @@ npm run fleet -- assess --run-id "$RUN_ID"
 A successful fallback still returns an action. The failed-decision count can be zero even when a generated strategy stopped. The report lists the fighter, switch turn, successful baseline decisions and failure category. Older runs show `unknown` because they did not store a cause. A fallback or missing recovery log blocks promotion.
 
 The checker compares match.json with fleet.json. It verifies gameplay, distinct handles, expected placements, decisions, inference slots and reported teardown. It cannot authenticate provider records. Keep the run directory private. Review verification.json and metrics.json before sharing any aggregate figures. Billing stays unknown until reconciled separately.
+
+## Optional macOS Keychain setup
+
+In Keychain Access, create two generic password items in the login keychain. Use account `sandbox-royale` for both. Set the item names to `sandbox-royale-compute` and `sandbox-royale-openai`. Enter each key directly into its password field. Use a trusted checkout and PATH.
+
+Add `--keychain` to either pilot command. The preview reads only the ComputeSDK item. Hybrid also reads the OpenAI item. Access failures stop the launcher. The launcher passes the keys to the local Node controller through its environment. Approve access only for the intended run.
+
+```sh
+python3 -I scripts/pilot.py plan --count 16 --accept-local-cap --keychain
+```
+
+Review both quotes and confirm prior runs are closed before starting one paid match.
+
+```sh
+python3 -I scripts/pilot.py hybrid --count 16 --approve-cost --accept-local-cap --supply-bwrap --keychain
+```
+
+Keep the run ID and raw logs private. Stop on failure and reconcile cleanup before retrying.

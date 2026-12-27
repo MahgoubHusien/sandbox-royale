@@ -202,3 +202,10 @@ test('sixteen-worker pilot keeps per-worker limits and requires eight placements
   quote.placements[0].quantity--
   assert.throws(() => checkPilotQuote(quote, pilot))
 })
+
+test('macOS credential selection and denied access use fixtures only', () => {
+  const result = spawnSync('python3', ['-B', 'scripts/test_keychain.py'], {
+    env: { PATH: process.env.PATH }, encoding: 'utf8'
+  })
+  assert.equal(result.status, 0, result.stderr)
+})
