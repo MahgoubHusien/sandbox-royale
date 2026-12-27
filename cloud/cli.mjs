@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util'
 import { play, verify } from '../engine/index.mjs'
 import { cleanup, fleet, plan, PlanError, roster } from './fleet.mjs'
 import { assess } from './evidence.mjs'
-import { checkPilotQuote, pilotPlan, pilotTransport } from './pilot.mjs'
+import { checkPilotQuote, pilotCounts, pilotPlan, pilotTransport } from './pilot.mjs'
 import { broker, modelConfig } from './generate.mjs'
 
 function save(path, value) {
@@ -56,7 +56,7 @@ async function main() {
   }
   const localCap = Boolean(opts['accept-local-cap'])
   if (localCap && (!opts.pilot || !['plan','run'].includes(command))) {
-    return fail('Local price checks require a four- or eight-worker pilot.')
+    return fail('Local price checks require a bounded pilot.')
   }
   if (command === 'assess') {
     const id = opts['run-id']
@@ -81,8 +81,8 @@ async function main() {
       (ceiling !== undefined && (!Number.isFinite(ceiling) || ceiling <= 0))) {
     return fail('Check command, count, seed or hourly cap in cloud/README.md')
   }
-  if (opts.pilot && (![4, 8].includes(count) || (isolation && count !== 4))) {
-    return fail('Pilot count must be 4 or 8. Isolation requires 4.')
+  if (opts.pilot && (!pilotCounts.includes(count) || (isolation && count !== 4))) {
+    return fail('Pilot count must be 4, 8 or 16. Isolation requires 4.')
   }
   const pilot = opts.pilot ? pilotPlan(opts.hybrid, count) : null
   if (pilot && (ceiling !== pilot.hourlyCap || (opts.generated && !opts.hybrid))) {

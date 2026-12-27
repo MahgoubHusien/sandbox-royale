@@ -1,4 +1,5 @@
 import { comparePreview, pricingRejected, rejected, validationHint } from './diagnose.mjs'
+import { pilotCounts } from './pilot.mjs'
 import { initial, observation, sanitize } from '../engine/rules.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -118,7 +119,7 @@ function quoteLabel({ placement, diagnostic }) {
 
 export async function plan(api, count, ceiling, settings = {}) {
   const { pilot, localCap } = settings
-  if (localCap && (!pilot || ![4, 8].includes(count) || ceiling !== 0.5)) throw new PlanError('Invalid local cap pilot.')
+  if (localCap && (!pilot || !pilotCounts.includes(count) || ceiling !== 0.5)) throw new PlanError('Invalid local cap pilot.')
   if (![4, 8, 16, 32].includes(count)) throw Error('Invalid fleet size')
   const results = await Promise.allSettled(
     providers.map(provider => quoteProvider(api, provider, count, ceiling, settings))
@@ -260,7 +261,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
   const opening = initial(workers.length, seed)
   const rates = new Map()
   if (managedQuote) {
-    if (!managedQuote.localCap || ceiling !== 0.5 || ![4, 8].includes(workers.length) || managedQuote.ttlMs !== ttlMs) {
+    if (!managedQuote.localCap || ceiling !== 0.5 || !pilotCounts.includes(workers.length) || managedQuote.ttlMs !== ttlMs) {
       throw Error('Invalid managed pilot')
     }
     for (const provider of providers) {

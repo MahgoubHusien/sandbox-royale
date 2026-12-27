@@ -5,8 +5,10 @@ const strategyTokens = 4096
 const inputBytes = 8192
 const overheadTokens = 256
 
+export const pilotCounts = Object.freeze([4, 8, 16])
+
 function checkCount(count) {
-  if (![4, 8].includes(count)) throw Error('Invalid pilot count')
+  if (!pilotCounts.includes(count)) throw Error('Invalid pilot count')
 }
 
 export function pilotPlan(hybrid, count = 4) {

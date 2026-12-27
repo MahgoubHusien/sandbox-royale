@@ -17,7 +17,7 @@ test('pilot rejects unknown and excessive holds before provisioning', () => {
   }
 })
 
-for (const count of [4, 8]) test(`pilot with ${count} workers charges each bounded request even on timeout`, async () => {
+for (const count of [4, 8, 16]) test(`pilot with ${count} workers charges each bounded request even on timeout`, async () => {
   let calls = 0
   const send = pilotTransport(async () => { calls++; throw Error('lost') }, count)
   const url = 'https://api.openai.com/v1/chat/completions'
@@ -139,7 +139,7 @@ test('local rate checks cannot replace launch approval or expand beyond the pilo
     const run = spawnSync(process.execPath,['cloud/cli.mjs','run',flag,'--hourly-cap','0.5',...extra],
       {env,encoding:'utf8'})
     assert.equal(run.status,1)
-    assert.match(run.stderr,extra.length ? /Missing approval/ : /four- or eight-worker pilot/)
+    assert.match(run.stderr,extra.length ? /Missing approval/ : /bounded pilot/)
   }
 })
 
@@ -166,15 +166,15 @@ test('eight workers double the fixed allowances and require four placements per 
   quote.placements[0].quantity = 4
   quote.placements[0].holdEachUsd = 0.126
   assert.throws(() => checkPilotQuote(quote, large))
-  for (const count of [0, 2, 6, 16, 32]) {
+  for (const count of [0, 2, 6, 12, 32]) {
     assert.throws(() => pilotPlan(true, count))
     assert.throws(() => pilotTransport(fetch, count))
   }
 })
 
 test('both entry points reject unsupported pilot sizes and retain approvals', () => {
-  for (const [count, stage] of [['8','isolation'], ['16','hybrid'], ['8','hybrid']]) {
-    const valid = count === '8' && stage === 'hybrid'
+  for (const [count, stage] of [['8','isolation'], ['16','isolation'], ['32','hybrid'], ['16','hybrid'], ['8','hybrid']]) {
+    const valid = count !== '32' && stage === 'hybrid'
     const args = ['--count', count]
     const result = spawnSync('python3', ['scripts/pilot.py',stage,...args],
       {env:{PATH:process.env.PATH},encoding:'utf8'})
@@ -184,4 +184,21 @@ test('both entry points reject unsupported pilot sizes and retain approvals', ()
       {env:{COMPUTE_API_KEY:'fixture'},encoding:'utf8'})
     assert.match(run.stderr, valid ? /Missing approval/ : /Pilot count/)
   }
+})
+
+test('sixteen-worker pilot keeps per-worker limits and requires eight placements each', () => {
+  const pilot = pilotPlan(true, 16)
+  assert.equal(pilot.computeAllowance, 2)
+  assert.equal(pilot.modelAllowance, 1.2)
+  assert.equal(pilot.calls, 128)
+  assert.equal(pilot.modelEstimate, 1.138176)
+  assert.equal(pilotPlan(false, 16).calls, 0)
+  const quote = {
+    ttlMs: 900000, computeBudgetUsd: 2,
+    placements: ['e2b', 'modal'].map(provider => ({ provider, quantity: 8, holdEachUsd: 0.125 }))
+  }
+  checkPilotQuote(quote, pilot)
+  assert.throws(() => checkPilotQuote({ ...quote, computeBudgetUsd: 2.01 }, pilot))
+  quote.placements[0].quantity--
+  assert.throws(() => checkPilotQuote(quote, pilot))
 })

@@ -213,8 +213,9 @@ test('a terminal record for a different owner cannot confirm cleanup', async () 
 })
 
 test('local pilot checks fresh house rates and stops creating on drift', async () => {
-  for (const mismatch of ['none', 'price', 'source']) {
-    const { api, workers, live } = mock()
+  for (const mismatch of ['none', 'price', 'source', 'last-price']) {
+    const count = mismatch === 'last-price' ? 16 : 4
+    const { api, workers, live } = mock(count)
     const settings = { pilot: true, localCap: true }
     const checkRequest = request => {
       assert.equal(request.byok, 'off')
@@ -226,29 +227,33 @@ test('local pilot checks fresh house rates and stops creating on drift', async (
     api.plan = async request => {
       checkRequest(request)
       return { ok: true, placement: { provider: request.only[0], source: 'house' },
-        rate: { usd: 0.25, per: 'hour' }, requiredHoldUsd: 0.07, creditBalanceUsd: 1 }
+        rate: { usd: 0.25, per: 'hour' }, requiredHoldUsd: 0.07, creditBalanceUsd: 2 }
     }
-    await assert.rejects(plan(api, 16, 0.5, settings), /Invalid local cap/)
-    const managedQuote = await plan(api, 4, 0.5, settings)
+    await assert.rejects(plan(api, 32, 0.5, settings), /Invalid local cap/)
+    const managedQuote = await plan(api, count, 0.5, settings)
     const driver = fleet({ api, workers, checkpoint() {}, ceiling: 0.5, managedQuote })
     const create = api.create
     let attempts = 0
     api.create = async request => {
       checkRequest(request)
-      const second = ++attempts === 2
+      const drift = ++attempts === (count === 16 ? 16 : 2)
       const box = await create(request)
       const info = box.getInfo
       box.getInfo = async () => {
         const result = await info()
-        result.metadata.placement.source = second && mismatch === 'source' ? 'market' : 'house'
-        if (second && mismatch === 'price') result.metadata.placement.rate = { usd: 0.26, per: 'hour' }
+        result.metadata.placement.source = drift && mismatch === 'source' ? 'market' : 'house'
+        if (drift && mismatch.endsWith('price')) result.metadata.placement.rate = { usd: 0.26, per: 'hour' }
         return result
       }
       return box
     }
     if (mismatch === 'none') await driver.prepare()
-    else await assert.rejects(driver.prepare(), /placement and rate validation/)
-    assert.equal(attempts, mismatch === 'none' ? 4 : 2)
+    else {
+      let calls = 0
+      await assert.rejects(driver.prepare(async () => { calls++ }), /placement and rate validation/)
+      assert.equal(calls, 0)
+    }
+    assert.equal(attempts, mismatch === 'none' || count === 16 ? count : 2)
     assert.equal(await driver.close(), true)
     assert.equal(live.size, 0)
   }
@@ -409,26 +414,26 @@ test('stalled lookups free their slots and late replies cannot trigger deletion'
   assert.ok(handles.every(id => !live.get(id).gone))
 })
 
-test('eight-agent managed hybrid mock runs through verification and shutdown', async () => {
+for (const count of [8, 16]) test(`${count}-agent managed hybrid mock runs through verification and shutdown`, async () => {
   const { broker } = await import('./generate.mjs')
   const { pilotPlan, checkPilotQuote, pilotTransport } = await import('./pilot.mjs')
   const { assess } = await import('./evidence.mjs')
   const { createHash } = await import('node:crypto')
-  const { api, workers, live } = mock(8)
+  const { api, workers, live } = mock(count)
   const settings = { pilot:true, localCap:true }
-  const pilot = pilotPlan(true,8)
+  const pilot = pilotPlan(true,count)
   const rates = { e2b:0.0828, modal:0.11898 }
   let balance = 0.15
   api.plan = async ({only:[provider]}) => ({
     ok:true, placement:{provider,source:'house'}, rate:{usd:rates[provider],per:'hour'},
     requiredHoldUsd:rates[provider]/4, creditBalanceUsd:balance
   })
-  await assert.rejects(plan(api,8,0.5,settings), /Insufficient available funds/)
+  await assert.rejects(plan(api,count,0.5,settings), /Insufficient available funds/)
   balance = 1
-  const managedQuote = await plan(api,8,0.5,settings)
+  const managedQuote = await plan(api,count,0.5,settings)
   checkPilotQuote(managedQuote,pilot)
-  assert.equal(managedQuote.atQuotedRatesUsd.toFixed(5),'0.20178')
-  const config = {api, workers, checkpoint() {}, ceiling:0.5}
+  assert.equal(managedQuote.atQuotedRatesUsd.toFixed(5),count === 8 ? '0.20178' : '0.40356')
+  const config = {api, workers, seed:317, checkpoint() {}, ceiling:0.5}
   assert.throws(() => fleet({...config,managedQuote:{...managedQuote,
     placements:managedQuote.placements.map(p => ({...p,quantity:2}))}}),/Invalid managed rate/)
   const create = api.create
@@ -450,11 +455,11 @@ test('eight-agent managed hybrid mock runs through verification and shutdown', a
       const content = JSON.parse(opts.body).max_completion_tokens === 64
         ? 'loot' : 'def decide(state,memory): pass # fixture ' + ++generations
       return Response.json({choices:[{finish_reason:'stop',message:{content}}]})
-    },8)
+    },count)
   })
   const driver = fleet({...config, managedQuote, advise:inference.advise})
   await driver.prepare(inference.strategy)
-  const replay = await play({mode:'mock', count:8, seed:317, driver})
+  const replay = await play({mode:'mock', count, seed:317, driver})
   const clean = await driver.close()
   assert.ok(clean)
   assert.equal(live.size,0)
@@ -464,10 +469,10 @@ test('eight-agent managed hybrid mock runs through verification and shutdown', a
   for (const worker of workers) worker.replayDigest = digest
   const report = assess(replay,workers)
   assert.deepEqual(report.issues,['requires-cloud-mode'])
-  assert.deepEqual(report.metrics.placements,{e2b:4,modal:4})
-  assert.equal(report.metrics.destroyed,8)
-  assert.equal(report.metrics.distinctStrategies,8)
-  assert.ok(report.metrics.modelRequests > 8 && report.metrics.modelRequests <= 64)
+  assert.deepEqual(report.metrics.placements,{e2b:count/2,modal:count/2})
+  assert.equal(report.metrics.destroyed,count)
+  assert.equal(report.metrics.distinctStrategies,count)
+  assert.ok(report.metrics.modelRequests > count && report.metrics.modelRequests <= pilot.calls)
 })
 
 test('eight restricted setup probes see exactly their own opening view and reset memory', async () => {

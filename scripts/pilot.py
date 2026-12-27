@@ -1,4 +1,4 @@
-"""Launch one four- or eight-worker experiment from an interactive, trusted checkout."""
+"""Launch a bounded pilot from an interactive, trusted checkout."""
 import argparse
 import getpass
 import os
@@ -25,8 +25,8 @@ def credential(name):
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("stage", choices=["plan", "trusted", "isolation", "hybrid"])
-    parser.add_argument("--count", choices=["4", "8"], default="4",
-                        help="Default 4. With 8, allow $1.00 compute and $0.60 for hybrid model calls.")
+    parser.add_argument("--count", choices=["4", "8", "16"], default="4",
+                        help="Default 4. With 16, allow $2.00 compute and $1.20 for hybrid model calls.")
     parser.add_argument("--approve-cost", action="store_true")
     parser.add_argument("--accept-local-cap", action="store_true",
                         help="Check managed rates locally. Creation can incur charges before validation.")
