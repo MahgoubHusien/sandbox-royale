@@ -5,6 +5,61 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
+for (const platform of ['darwin', 'linux']) {
+  for (const mode of ['trusted', 'restricted']) {
+    test(`${platform} ${mode} child enforces required resource limits`, () => {
+      // Exercise the actual child hook without changing host limits or running a strategy.
+      const script = `
+import resource, runner, sys
+from unittest import TestCase
+from unittest.mock import Mock
+
+platform, mode = sys.argv[1:]
+restricted = mode == "restricted"
+expected = {
+    resource.RLIMIT_CPU: 1,
+    resource.RLIMIT_AS: 128 * 1024 * 1024,
+    resource.RLIMIT_FSIZE: 16384,
+    resource.RLIMIT_CORE: 0,
+    resource.RLIMIT_NOFILE: 64,
+}
+if platform == "darwin" and not restricted:
+    del expected[resource.RLIMIT_AS]
+
+def child(command, *, preexec_fn, stdout, env, **kwargs):
+    assert env == {}
+    if restricted:
+        assert command[0] == runner.bwrap_path() and "--unshare-all" in command
+    else:
+        assert command[0] == sys.executable
+    preexec_fn()
+    stdout.write(b'[{}, {}]')
+
+sys.platform = platform
+runner.subprocess.run = child
+resource.setrlimit = Mock()
+runner.evaluate("", {}, {}, restricted)
+calls = [call.args for call in resource.setrlimit.call_args_list]
+checks = TestCase()
+checks.assertCountEqual(calls, [(k, (v, v)) for k, v in expected.items()])
+
+def reject(kind, limits):
+    if kind == blocked:
+        raise ValueError("denied")
+
+resource.setrlimit.side_effect = reject
+for blocked in expected:
+    with checks.assertRaisesRegex(ValueError, "^denied$"):
+        runner.evaluate("", {}, {}, restricted)
+`
+      const result = spawnSync('python3', ['-B', '-S', '-c', script, platform, mode], {
+        cwd: new URL('.', import.meta.url), encoding: 'utf8'
+      })
+      assert.equal(result.status, 0, result.stderr)
+    })
+  }
+}
+
 test('trusted fixture recalls loot across interpreters and rejects duplicate turns', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'trusted-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))

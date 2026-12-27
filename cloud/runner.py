@@ -32,7 +32,7 @@ except ArithmeticError:
 """
 
 
-def limits():
+def limits(generated):
     for kind, limit in [
         (resource.RLIMIT_CPU, 1),
         (resource.RLIMIT_AS, 128 * 1024 * 1024),
@@ -40,6 +40,10 @@ def limits():
         (resource.RLIMIT_CORE, 0),
         (resource.RLIMIT_NOFILE, 64),
     ]:
+        # Darwin aliases RLIMIT_AS to RSS and rejects this cap for local fixtures.
+        # Restricted children must always install every limit before exec.
+        if sys.platform == "darwin" and generated is False and kind == resource.RLIMIT_AS:
+            continue
         resource.setrlimit(kind, (limit, limit))
 
 
@@ -124,7 +128,8 @@ def evaluate(source, state, memory, generated):
     with tempfile.TemporaryFile() as result, diagnostics as errors:
         try:
             subprocess.run(command(generated), input=payload, stdout=result, stderr=errors,
-                           timeout=2, check=True, preexec_fn=limits, env={}, start_new_session=True)
+                           timeout=2, check=True, preexec_fn=lambda: limits(generated),
+                           env={}, start_new_session=True)
         except subprocess.CalledProcessError:
             if generated and PREFLIGHT:
                 errors.seek(0)
