@@ -19,6 +19,7 @@ test('reject stale or cross-worker output and unexpected errors', () => {
     )
   }
   assert.throws(() => validate({ alias: 'D' }, 50, { exitCode: 42, stderr: 'wrong fault' }))
+  assert.throws(() => validate({ alias: 'D' }, 50, { exitCode: 42, stderr: 'warning\nEXPECTED_FAULT' }))
 })
 for (const fault of ['wrong host', 'partial create', 'normal', 'delete failed']) {
   test('fake transport / ' + fault, async (t) => {

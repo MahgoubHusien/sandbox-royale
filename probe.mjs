@@ -72,7 +72,8 @@ async function step(w, t, box) {
     const r = await exec('python3', ['-c', script, w.alias, String(t)], {
       cwd: w.dir,
       timeout: 5000,
-      env: { PATH: process.env.PATH }
+      // Apple's Python launcher can add warnings to the expected fault without TMPDIR.
+      env: { PATH: process.env.PATH, TMPDIR: w.dir }
     })
     return { ...r, exitCode: 0 }
   } catch (e) {
