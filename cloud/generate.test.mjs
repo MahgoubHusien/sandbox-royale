@@ -84,6 +84,8 @@ test('model failures retain only fixed reasons, consume a slot and never retry',
     [() => answer(marker,'content_filter'), 'model declined the request'],
     [() => answer(marker.repeat(700)), 'strategy exceeds 8192 bytes'],
     [() => answer(marker), 'invalid strategy format'],
+    [() => answer('extra text\ndef decide(state,memory): pass'), 'invalid strategy format'],
+    [() => answer('def decide(state,memory): pass\0'), 'invalid strategy format'],
     [() => answer(''), 'missing or incomplete response'],
     [() => answer('Here\n```py\ndef decide(state,memory): pass\n```'), 'invalid strategy format']
   ]

@@ -1,13 +1,15 @@
 // A single fixed request template for the whole roster. Store no generated code in Git.
-const instructions = `Return only Python 3 source defining decide(state, memory). No Markdown or imports.
+const instructions = `Return only one plain Python 3 function starting with def decide(state, memory):
+Put any helpers inside decide. No Markdown, imports, decorators, type hints, defaults or top-level statements.
 Keep the complete implementation under 60 short lines and 4,000 bytes. No comments or explanation.
 You are playing a battle royale. Survive as the last robot. Be creative. Choose your own tactics.
 Use only deterministic arithmetic, builtins and lists/dicts. No I/O, clocks, network, random or external packages.
 Evaluate multiple possible moves each turn. Track sightings in memory. Use state.get("stance", "balanced") to adapt tactics: hunt, loot, retreat or balanced.
 You may mutate memory, a JSON dictionary under 2 KB retained privately between turns.
 state has turn (1..64), size (integer board width), self, visible (list of other robots), loot (list), zone.
-On any turn visible and loot can both be empty. Handle empty lists before indexing, min or max.
-Memory starts empty. Use string keys and store only a few coordinates. Never compare dicts to break ties.
+Visible, loot and filtered target or move lists can each be empty. Guard every index, min and max. Return {"type":"wait"} if no move is available.
+Access fields as dictionary keys, never as attributes. Use numeric sort keys. Never compare dicts to break ties.
+Memory starts empty and round-trips through JSON each turn. Store only short lists, dicts with string keys and finite JSON values. Do not use sets or tuple keys.
 Robots have id (string), x, y, hp (max 100), armor (0..40), weapon (bool), medkits (0 or 1).
 Visible opponents and loot are within Manhattan distance 6. Loot has x, y, type (armor, weapon or medkit).
 Walk onto loot to collect. Armor absorbs damage. A weapon changes range 1 damage 20 to range 4 damage 30.
@@ -54,7 +56,7 @@ function strategySource(choice) {
   const text = content.trim()
   const fence = /^```(?:python|py)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(text)
   const source = fence ? fence[1] : text
-  if (source.includes('```') || !/^def[ \t]+decide[ \t]*\(/m.test(source)) {
+  if (source.includes('```') || source.includes('\0') || !/^def[ \t]+decide[ \t]*\(/.test(source)) {
     throw new GenerationError('invalid strategy format')
   }
   return source

@@ -193,12 +193,37 @@ const probeFailures = new Map([
   ['name', 'strategy used an undefined name'],
   ['type', 'strategy type error'],
   ['arithmetic', 'strategy arithmetic error'],
+  ['interface', 'expected one plain decide(state, memory) function'],
+  ['import', 'strategy contains an import'],
+  ['serialization', 'action or memory is not finite JSON'],
+  ['value', 'strategy value error'],
+  ['attribute', 'strategy attribute error'],
+  ['recursion', 'strategy recursion limit reached'],
+  ['allocation', 'strategy memory allocation failed'],
+  ['assertion', 'strategy assertion failed'],
+  ['exception', 'unclassified strategy exception'],
   ['child-timeout', 'strategy test timed out'],
   ['child-failure', 'restricted strategy process failed'],
   ['memory-limit', 'strategy memory exceeded 2 KiB'],
   ['action-limit', 'strategy action exceeded 256 bytes'],
   ['invalid-output', 'invalid strategy output']
 ])
+
+// Turns 2 and 3 are synthetic. Only turn 1 contains observed board data.
+// Carry memory across the checks to exercise the same JSON boundary as play.
+function candidateViews(opening) {
+  const { self, size } = opening
+  const center = Math.floor(size / 2)
+  const empty = { ...opening, turn: 2, visible: [], loot: [] }
+  const opponent = self.id === 'S01' ? 'S02' : 'S01'
+  const combat = {
+    ...empty, turn: 3,
+    self: { ...self, x: center, y: center, hp: 35, medkits: 1, weapon: true },
+    visible: [{ ...self, id: opponent, x: center + 1, y: center }],
+    loot: [{ type: 'armor', x: center, y: center - 1 }]
+  }
+  return [['opening', opening], ['empty', empty], ['combat', combat]]
+}
 
 const recoveryReasons = new Set(['memory-limit', 'action-limit', 'child-timeout', 'child-failure', 'invalid-output'])
 
@@ -322,13 +347,16 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
   }
 
   const stages = new Map()
+  const activeProbe = new Map()
   const failures = []
   async function track(worker, task) {
     try {
       await task()
     } catch {
       const stage = stages.get(worker) ?? 'setup'
-      failures.push({ provider: worker.provider, stage })
+      const failure = { id: worker.id, provider: worker.provider, stage }
+      if (activeProbe.has(worker)) failure.probe = activeProbe.get(worker)
+      failures.push(failure)
       throw Error('Worker setup failed · ' + stage)
     }
   }
@@ -420,21 +448,26 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
       stages.set(worker, 'strategy memory initialization')
       const empty = JSON.stringify({ id, turn: 0, memory: {} })
       await upload(box, 'memory.json', empty)
-      const obs = openingView(id)
-      stages.set(worker, 'strategy probe command')
-      const result = await setupCall(() => box.runCommand(decideCommand(obs, kind, bubblewrap), { timeout: 5000 }))
-      stages.set(worker, 'strategy probe response')
-      if (generated && result.exitCode === 0 && result.stdout.length <= 1024) {
-        const issue = probeFailures.get(result.stdout.trim())
-        if (issue) {
-          stages.set(worker, issue)
-          throw Error('Strategy probe failed')
+      const opening = openingView(id)
+      const checks = generated ? candidateViews(opening) : [['opening', opening]]
+      for (const [name, obs] of checks) {
+        activeProbe.set(worker, name)
+        stages.set(worker, 'strategy probe command')
+        const result = await setupCall(() => box.runCommand(decideCommand(obs, kind, bubblewrap), { timeout: 5000 }))
+        stages.set(worker, 'strategy probe response')
+        if (generated && result.exitCode === 0 && typeof result.stdout === 'string' && result.stdout.length <= 1024) {
+          const issue = probeFailures.get(result.stdout.trim())
+          if (issue) {
+            stages.set(worker, issue)
+            throw Error('Strategy probe failed')
+          }
         }
+        const probe = parse(result, obs)
+        if (probe.recovered) throw Error('Unexpected probe recovery')
+        stages.set(worker, 'invalid strategy action')
+        if (sanitize({status: 'ok', action: probe.action}).status !== 'ok') throw Error('Invalid probe action')
       }
-      const probe = parse(result, obs)
-      if (probe.recovered) throw Error('Unexpected probe recovery')
-      stages.set(worker, 'invalid strategy action')
-      if (sanitize({status: 'ok', action: probe.action}).status !== 'ok') throw Error('Invalid probe action')
+      activeProbe.delete(worker)
       stages.set(worker, 'strategy memory reset')
       await upload(box, 'memory.json', empty)
       stages.set(worker, 'ready checkpoint')

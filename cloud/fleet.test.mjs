@@ -293,7 +293,9 @@ test('isolation check starts at most one worker per provider and stops on a miss
     }
     if (absent) {
       await assert.rejects(driver.probeIsolation(), /bubblewrap missing/)
-      assert.deepEqual(driver.failures, [{provider:absent,stage:'bubblewrap missing or not executable'}])
+      assert.deepEqual(driver.failures, [{
+        id: absent === 'e2b' ? 'S01' : 'S02', provider: absent, stage: 'bubblewrap missing or not executable'
+      }])
     } else {
       await driver.probeIsolation()
       assert.deepEqual(driver.failures, [])
@@ -490,7 +492,7 @@ for (const count of [8, 16]) test(`${count}-agent managed hybrid mock runs throu
   assert.ok(report.metrics.modelRequests > count && report.metrics.modelRequests <= pilot.calls)
 })
 
-test('eight restricted setup probes see exactly their own opening view and reset memory', async () => {
+test('restricted probes use each opening view, then empty and combat views before one reset', async () => {
   const { initial, observation } = await import('../engine/rules.mjs')
   const { api, driver } = mock(8, {seed:317, advise:async () => 'balanced'})
   const { frame,size } = initial(8,317)
@@ -505,12 +507,15 @@ test('eight restricted setup probes see exactly their own opening view and reset
     box.runCommand = cmd => {
       if (cmd.endsWith(' generated')) {
         const view = JSON.parse(Buffer.from(cmd.split('echo ')[1].split(' ')[0],'base64'))
-        probes.set(id,view)
+        if (!probes.has(id)) probes.set(id, [])
+        probes.get(id).push(view)
       }
       return run(cmd)
     }
     box.filesystem.writeFile = async (path,value) => {
       if (probes.has(id) && path.endsWith('/memory.json')) {
+        assert.equal(probes.get(id).length, 3)
+        assert.equal(resets.has(id), false)
         assert.deepEqual(JSON.parse(value),{id,turn:0,memory:{}})
         resets.add(id)
       }
@@ -521,9 +526,17 @@ test('eight restricted setup probes see exactly their own opening view and reset
   await driver.prepare(async () => 'fixture')
   assert.equal(probes.size,8)
   assert.equal(resets.size,8)
-  for (const [id,view] of probes) {
+  for (const [id,[view,empty,combat]] of probes) {
     assert.equal(view.size,19)
     assert.deepEqual(view,{...observation(frame,id,size),stance:'balanced'})
+    assert.deepEqual(empty, { ...view, turn: 2, visible: [], loot: [] })
+    assert.equal(combat.turn, 3)
+    assert.equal(combat.self.id, id)
+    assert.equal(combat.self.weapon, true)
+    assert.equal(combat.visible.length, 1)
+    assert.notEqual(combat.visible[0].id, id)
+    assert.equal(combat.visible[0].x, combat.self.x + 1)
+    assert.equal(combat.loot.length, 1)
   }
   assert.ok(await driver.close())
 })
@@ -550,10 +563,65 @@ test('a bad first-batch candidate stops generation, preserves privacy and closes
     }
     let calls = 0
     await assert.rejects(driver.prepare(async () => { calls++; return 'fixture' }), error => !error.message.includes('private-marker'))
-    assert.deepEqual(driver.failures,[{provider:'e2b',stage}])
+    const failure = { id: 'S01', provider: 'e2b', stage }
+    if (status !== 'upload') failure.probe = 'opening'
+    assert.deepEqual(driver.failures, [failure])
     assert.equal(calls,4)
     assert.ok(await driver.close())
     assert.equal(live.size,0)
+  }
+})
+
+test('second-batch S06 failure stops at the affected check and closes all sixteen workers', async () => {
+  const cases = [
+    [1, 'child-failure', 'restricted strategy process failed'],
+    [1, 'attribute', 'strategy attribute error'],
+    [2, 'value', 'strategy value error'],
+    [3, 'serialization', 'action or memory is not finite JSON'],
+    [2, 'interface', 'expected one plain decide(state, memory) function'],
+    [2, 'import', 'strategy contains an import'],
+    [2, 'child-timeout', 'strategy test timed out'],
+    [3, 'recovered', 'strategy probe response'],
+    [2, 'nonzero', 'strategy probe response'],
+    [3, 'value\nprivate-marker', 'strategy probe response']
+  ]
+  for (const [stop, response, stage] of cases) {
+    const { api, driver, live, workers } = mock(16, { seed: 317, bubblewrap: 'fixture' })
+    const create = api.create
+    let attempts = 0
+    api.create = async opts => {
+      const box = await create(opts)
+      const run = box.runCommand
+      box.runCommand = cmd => {
+        if (!opts.label.endsWith('S06') || !cmd.endsWith(' generated')) return run(cmd)
+        assert.ok(cmd.endsWith('runner.py --supplied generated'))
+        const view = JSON.parse(Buffer.from(cmd.split('echo ')[1].split(' ')[0], 'base64'))
+        assert.equal(view.turn, ++attempts)
+        if (view.turn === 1) {
+          assert.deepEqual(view.visible.map(b => b.id), ['S07'])
+          assert.deepEqual(view.loot, [{ x: 6, y: 6, type: 'armor' }])
+        }
+        if (view.turn !== stop) return run(cmd)
+        const stdout = response === 'recovered'
+          ? JSON.stringify({ id: 'S06', turn: stop, recovered: true, action: { type: 'wait' } })
+          : response === 'nonzero' ? 'value' : response
+        return { exitCode: response === 'nonzero' ? 1 : 0, stdout, stderr: 'private-marker' }
+      }
+      return box
+    }
+    const calls = []
+    await assert.rejects(driver.prepare(async id => { calls.push(id); return 'fixture' }), /Worker setup failed/)
+    assert.equal(calls.length, 8)
+    assert.equal(new Set(calls).size, 8)
+    assert.equal(attempts, stop)
+    assert.equal(driver.execution.length, 7)
+    assert.deepEqual(driver.failures, [{
+      id: 'S06', provider: 'modal', stage, probe: ['opening', 'empty', 'combat'][stop - 1]
+    }])
+    assert.deepEqual(driver.recoveries, [])
+    assert.ok(await driver.close())
+    assert.ok(workers.every(w => w.state === 'destroyed'))
+    assert.equal(live.size, 0)
   }
 })
 

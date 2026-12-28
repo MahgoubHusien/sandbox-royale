@@ -163,8 +163,8 @@ async function main() {
     phase = 'replay verification'
     verify(replay)
   } catch {
-    for (const { provider, stage } of driver.failures) {
-      if (stage !== 'strategy generation') console.error(provider + ' · ' + stage)
+    for (const { id, provider, stage, probe } of driver.failures) {
+      if (stage !== 'strategy generation') console.error([id, provider, probe, stage].filter(Boolean).join(' · '))
     }
     const failures = inference?.records.filter(r => r.type === 'generation' && r.status === 'failed') ?? []
     for (const record of failures) console.error('Strategy generation · ' + record.id + ' · ' + record.reason)
@@ -176,6 +176,7 @@ async function main() {
     clean = await driver.close()
     save(dir + '/lifecycle.json', driver.lifecycle)
     save(dir + '/inference.json', inference?.records ?? [])
+    if (driver.failures.length) save(dir + '/failures.json', driver.failures)
     if (!clean) fail('Inspect outstanding resources. Run cleanup with the private run ID.')
     else {
       console.log('Controller confirmed destroyed workers:', workers.filter(w => w.state === 'destroyed').length)

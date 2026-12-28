@@ -202,12 +202,91 @@ def reject(state, generated, recover):
     assert generated and not recover
     raise subprocess.CalledProcessError(state, 'private-marker', stderr=b'private-marker')
 runner.run = reject
-for code in [41,42,43,44,45,46,999]:
+for code in [*range(41,56),-9,999]:
     runner.probe_strategy(code)
 `
   const result = spawnSync('python3',['-B','-S','-c',script],{cwd:new URL('.',import.meta.url),encoding:'utf8'})
   assert.equal(result.status,0,result.stderr)
   assert.equal(result.stderr,'')
   assert.deepEqual(result.stdout.trim().split('\n'),
-    ['syntax','missing-key','empty-index','name','type','arithmetic','child-failure'])
+    ['syntax','missing-key','empty-index','name','type','arithmetic','interface','import',
+      'serialization','value','attribute','recursion','allocation','assertion','exception',
+      'child-failure','child-failure'])
+})
+
+test('trusted handwritten child fixtures distinguish format, Python and JSON failures', () => {
+  // No provider, model output, run files or caller-supplied source in this test.
+  const script = `
+import json, runpy, subprocess, sys
+child = runpy.run_path("runner.py")["CHILD"]
+fixtures = [
+    ("def decide(state, memory): return {'type': 'wait'}", 0),
+    ("def decide(state): pass", 47),
+    ("def decide(state, memory=[]): pass", 47),
+    ("@missing\\ndef decide(state, memory): pass", 47),
+    ("raise Exception('private-marker')\\ndef decide(state, memory): pass", 47),
+    ("def decide(state, memory): import math", 48),
+    ("def decide(state, memory): from math import sqrt", 48),
+    ("def decide(state, memory): return {1,2}", 49),
+    ("def decide(state, memory): memory['bad'] = float('nan')", 49),
+    ("def decide(state, memory): return min(state['visible'])", 50),
+    ("def decide(state, memory): return state.visible", 51),
+    ("def decide(state, memory): raise RecursionError()", 52),
+    ("def decide(state, memory): raise MemoryError()", 53),
+    ("def decide(state, memory): assert False", 54),
+    ("def decide(state, memory): raise RuntimeError('private-marker')", 55)
+]
+for source, expected in fixtures:
+    result = subprocess.run([sys.executable, "-I", "-S", "-c", child], env={},
+        input=json.dumps([source, {"visible":[]}, {}, True]).encode(),
+        capture_output=True, timeout=3)
+    assert result.returncode == expected, (result.returncode, expected)
+    assert result.stderr == b""
+    if expected:
+        assert not result.stdout
+    else:
+        assert json.loads(result.stdout) == [{"type":"wait"}, {}]
+`
+  const result = spawnSync('python3', ['-I', '-S', '-c', script], {
+    cwd: new URL('.', import.meta.url), encoding: 'utf8', env: { PATH: process.env.PATH }
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, '')
+})
+
+test('generated entry point enables validation only inside the restricted child and fails closed', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'probe-'))
+  try {
+    copyFileSync(new URL('./runner.py', import.meta.url), join(cwd, 'runner.py'))
+    const script = `
+import io, json, pathlib, runpy, subprocess, sys
+from unittest.mock import patch
+path = pathlib.Path
+path('strategy.py').write_text('private-marker')
+original = json.dumps(dict(id="S06", turn=0, memory={}))
+path('memory.json').write_text(original)
+def reject(command, **opts):
+    assert command[0].endswith('/runtime/usr/bin/bwrap')
+    assert '--unshare-all' in command and '--nproc=1:1' in command
+    assert opts['env'] == {} and opts['timeout'] == 2 and opts['check']
+    assert opts['stderr'] == subprocess.DEVNULL
+    assert json.loads(opts['input'])[3] is True
+    raise subprocess.CalledProcessError(50, command, stderr=b'private-marker')
+sys.argv = ['runner.py', '--supplied', 'generated']
+sys.stdin = io.StringIO(json.dumps(dict(self=dict(id='S06'), turn=1)))
+with patch.object(subprocess, 'run', side_effect=reject) as child:
+    try:
+        runpy.run_path('runner.py', run_name='__main__')
+    except SystemExit as end:
+        assert end.code == 0
+    child.assert_called_once()
+assert path('memory.json').read_text() == original
+`
+    const result = spawnSync('python3', ['-I', '-S', '-c', script], {
+      cwd, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: cwd }
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, 'value\n')
+    assert.equal(result.stderr, '')
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
 })

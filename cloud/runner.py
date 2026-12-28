@@ -11,12 +11,32 @@ import tempfile
 # The child receives only the code, its filtered observation and its own memory.
 CHILD = """
 import json,sys,math
-source, state, memory = json.load(sys.stdin)
+source, state, memory, probe = json.load(sys.stdin)
 namespace = {}
 try:
+    if probe:
+        # Check the interface inside the restricted child, before module execution.
+        # This format check is not a security boundary.
+        import ast
+        tree = ast.parse(source, 'strategy.py')
+        if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+            sys.exit(47)
+        fn = tree.body[0]
+        args = fn.args
+        if (fn.name != 'decide' or fn.decorator_list or fn.returns or
+                getattr(fn, 'type_params', []) or getattr(args, 'posonlyargs', []) or
+                args.vararg or args.kwarg or args.kwonlyargs or args.defaults or
+                [a.arg for a in args.args] != ['state', 'memory'] or
+                any(a.annotation for a in args.args)):
+            sys.exit(47)
+        if any(isinstance(node, (ast.Import, ast.ImportFrom)) for node in ast.walk(tree)):
+            sys.exit(48)
     exec(compile(source, 'strategy.py', 'exec'), namespace)
     action = namespace['decide'](state, memory)
-    print(json.dumps([action, memory], allow_nan=False))
+    try:
+        print(json.dumps([action, memory], allow_nan=False))
+    except (TypeError, ValueError, RecursionError):
+        sys.exit(49)
 except SyntaxError:
     sys.exit(41)
 except KeyError:
@@ -29,6 +49,18 @@ except TypeError:
     sys.exit(45)
 except ArithmeticError:
     sys.exit(46)
+except ValueError:
+    sys.exit(50)
+except AttributeError:
+    sys.exit(51)
+except RecursionError:
+    sys.exit(52)
+except MemoryError:
+    sys.exit(53)
+except AssertionError:
+    sys.exit(54)
+except Exception:
+    sys.exit(55)
 """
 
 
@@ -49,6 +81,7 @@ def limits(generated):
 
 SUPPLIED = False
 PREFLIGHT = False
+PROBING = False
 LOCAL_BWRAP = Path("runtime/usr/bin/bwrap")
 ARCHIVE = Path("bwrap.deb.b64")
 SHA256 = "08b08c593add4c5510f0198e4478b8a6aeff36df227d33d92bbf8317a4e22723"
@@ -123,7 +156,7 @@ def recovery_reason(error):
 
 
 def evaluate(source, state, memory, generated):
-    payload = json.dumps([source, state, memory]).encode()
+    payload = json.dumps([source, state, memory, generated and PROBING]).encode()
     diagnostics = tempfile.TemporaryFile() if PREFLIGHT else nullcontext(subprocess.DEVNULL)
     with tempfile.TemporaryFile() as result, diagnostics as errors:
         try:
@@ -185,7 +218,10 @@ def probe_strategy(state):
         run(state, True, recover=False)
     except subprocess.CalledProcessError as error:
         print({41: "syntax", 42: "missing-key", 43: "empty-index", 44: "name",
-               45: "type", 46: "arithmetic"}.get(error.returncode, "child-failure"))
+               45: "type", 46: "arithmetic", 47: "interface", 48: "import",
+               49: "serialization", 50: "value", 51: "attribute", 52: "recursion",
+               53: "allocation", 54: "assertion", 55: "exception"
+               }.get(error.returncode, "child-failure"))
     except (subprocess.SubprocessError, ValueError, TypeError, RecursionError) as error:
         print(recovery_reason(error))
 
@@ -237,6 +273,7 @@ if __name__ == "__main__":
         preflight(json.load(sys.stdin))
         sys.exit(0)
     if mode == "generated":
+        PROBING = True
         probe_strategy(json.load(sys.stdin))
         sys.exit(0)
     if mode not in ("trusted", "battle"):

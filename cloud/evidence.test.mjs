@@ -109,9 +109,11 @@ test('cloud export drops private metadata and requires the original matching man
   const marker = 'private-marker'
   replay.model = marker
   replay.operator = marker
+  replay.failures = [{ id: 'S06', stage: marker, probe: 'opening' }]
   for (const rows of [replay.inference, replay.lifecycle, replay.execution]) rows[0].debug = marker
   assert.ok(bind(data).passed)
   const clean = publicReplay(replay, workers)
+  assert.ok(!Object.hasOwn(clean, 'failures'))
   const json = JSON.stringify(clean)
   assert.ok(!json.includes(marker) && !json.includes('private-handle') && !json.includes('digest'))
   assert.equal(clean.lifecycle.length,12)

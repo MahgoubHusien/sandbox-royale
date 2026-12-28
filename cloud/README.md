@@ -46,7 +46,13 @@ Check both quotes. The paid command repeats the checks. Each sandbox gets 15 min
 python3 scripts/pilot.py hybrid --count 16 --approve-cost --accept-local-cap --supply-bwrap
 ```
 
-Strategy setup runs in batches of four after all workers pass the restricted baseline. Each worker tests its candidate against its filtered opening view, then resets memory before play. A failed batch stops setup and triggers cleanup for the entire fleet. Probe errors are diagnostic hints. No model retries or fallback fighters are allowed during setup.
+Strategy setup runs in batches of four after all workers pass the restricted baseline. Each candidate must define one plain `decide(state, memory)` function. Put helpers inside it. The restricted Python child checks the signature and rejects import statements before executing the candidate. Bubblewrap and the resource limits remain mandatory.
+
+Each worker tests three decisions with memory carried across them. The first uses its filtered opening view. The second has no visible opponents or loot. The third puts an injured, armed fighter next to an opponent and an armor pickup. The last two views are synthetic. These checks use no additional model calls. The controller validates each reply and resets memory before play.
+
+If a check fails, the controller stops that candidate, waits for the rest of its batch and closes the fleet. It never retries generation or substitutes a fallback during setup. After cleanup, inspect `failures.json` in the private run directory. Each entry records the fighter ID, provider, stage and, when applicable, the failed check (`opening`, `empty` or `combat`). Compare with `inference.json` to distinguish model failures from rejected candidates. A successful generation only means the controller received a candidate.
+
+The child can choose its own exit status. Treat error categories as hints. An unknown exit still stops setup. The report excludes source, tracebacks, worker output and handles. Keep the run directory private. Check all terminal states in `fleet.json` and `lifecycle.json` before considering another run.
 
 Eliminations start background cleanup. The controller waits for confirmations at shutdown. Compare `maxTeardownMs` and `finalCleanupWaitMs`, then check every handle was destroyed. With sixteen workers, the controller stops starting setup operations and turns after eleven minutes to leave four minutes for cleanup. Four deletions can run at a time with a 60-second deadline each. An in-flight request can still finish later. A timeout or an ownership mismatch leaves the run unresolved.
 
