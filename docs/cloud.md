@@ -4,7 +4,7 @@ The controller requests four small sandboxes, two on E2B and two on Modal. Run o
 
 ## Before you spend credits
 
-1. Run the [local demo](../README.md#try-it-locally).
+1. Try the [offline demo](../README.md#watch-a-match) and run `npm run local` to test the counter on your machine.
 2. Use a dedicated test account or project. Supply `COMPUTE_API_KEY` through a secret manager. Keep the key out of prompts, logs and Git.
 3. Run `npm run plan` to preview one placement per provider without provisioning.
 4. Check placement, pricing, credit holds, quotas, Python 3 availability and lifetime support against the [ComputeSDK documentation](https://docs.computesdk.com/platform/sandboxes) and your account. Budget for four full ten-minute lifetimes plus fees. The preview reserves no capacity and sets no spending cap.

@@ -31,6 +31,8 @@ The [interface contract](contract.md) connects the referee, driver and viewer. T
 
 ## Evidence and limits
 
+The default viewer embeds the [16-agent Breakwater recording](pilot.md#sixteen-agents). The builder checks the reviewed file’s SHA-256, replays the game and validates the lifecycle records. It never provisions workers. A cloud replay supplied by file path must pass assessment with its matching private fleet manifest before the builder exports selected fields. The browser treats files opened through its file picker as imports, even if they match the bundled recording.
+
 The local sweep covers seeds 1–50 at each roster size. Mock transports exercise create failures, deadlines, ownership checks and cleanup. The local counter deliberately fails one worker. None of those exercises proves remote isolation.
 
 Before a public demo, verify actual placements, deadlines, isolation controls, teardown and billing in the provider dashboards. Publish only reviewed match fields and aggregate timings. A report with unknown execution provenance must remain labeled as such.

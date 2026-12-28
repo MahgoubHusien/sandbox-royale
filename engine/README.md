@@ -23,7 +23,7 @@ node engine/cli.mjs play --count 8 --seed 317 --out runs/demo.json
 node engine/cli.mjs verify runs/demo.json
 ```
 
-Use counts of 4, 8, 16 or 32 and a seed from 1 to 4294967295. The default demo shows Viper winning in 37 turns with scripted local opponents. There are no cloud requests. A local decision uses zero as the placeholder for remote latency.
+Use counts of 4, 8, 16 or 32 and a seed from 1 to 4294967295. The local example above shows Viper winning in 37 turns. Use `npm run build -- --local` to watch it. Local decisions use zero as the placeholder for remote latency. The default `npm run build` bundles the [16-agent recording](../docs/pilot.md#sixteen-agents) with Ion winning on turn 46. Both builds work offline.
 
 Verification reconstructs every frame from the seeded board and checks the winner. For local runs it also regenerates the scripted decisions. For external runs it uses the recorded actions. A pass shows that the game is consistent with those actions. It cannot establish what ran remotely, who created the file, whether a lifecycle event happened or whether a measurement is accurate.
 

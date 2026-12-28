@@ -1,6 +1,6 @@
 # Run a cloud match
 
-**Experimental.** Both the trusted pilot and a [four-agent hybrid match](../docs/pilot.md) completed on E2B and Modal. Start with the [four-worker counter](../docs/cloud.md). A failed plan or missing capability is a reason to stop. Never replace a cloud worker with a local bot.
+**Experimental.** Hybrid matches with four, eight and sixteen fighters have completed on E2B and Modal. Run `npm run build` to watch the [16-agent recording](../docs/pilot.md#sixteen-agents) offline. Its controller accepted 321 decisions and confirmed all 16 workers destroyed. To operate a new fleet, start with the [four-worker counter](../docs/cloud.md). Stop if a plan fails or a capability is missing. Never replace a cloud worker with a local bot.
 
 ## Check OpenAI access without starting workers
 
