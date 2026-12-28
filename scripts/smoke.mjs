@@ -27,7 +27,10 @@ try {
     })
   }
   await upload()
-  await page.waitForFunction(() => document.querySelectorAll('nav button').length === 4)
+  // The bundled pilot also has four robots. Wait for the asynchronous import.
+  await page.waitForFunction(() => document.querySelector('#save').disabled &&
+    document.querySelector('#mode').textContent === 'LOCAL REPLAY' &&
+    document.querySelectorAll('nav button').length === 4)
   assert.equal(await page.locator('#save').isDisabled(), true)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.evaluate(() => window.renderTurn(0))
