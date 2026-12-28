@@ -100,11 +100,12 @@ async function quoteProvider(api, provider, count, ceiling, { pilot, diagnose, l
     throw new PlanError('Rate unavailable.')
   }
   if (ceiling !== undefined && perHour > ceiling) throw new PlanError('Rate exceeds ceiling.')
-  const placement = { provider, perHour, quantity: count / 2, holdEachUsd: p.requiredHoldUsd }
+  const placement = { provider, perHour, quantity: count / 2 }
+  // Quotes reach the terminal. Never forward arbitrary provider fields.
+  if (Number.isFinite(p.requiredHoldUsd) && p.requiredHoldUsd >= 0) placement.holdEachUsd = p.requiredHoldUsd
   if (pilot) {
     if (!Number.isFinite(p.creditBalanceUsd)) throw new PlanError('Missing account balance.')
-    if (!Number.isFinite(p.requiredHoldUsd) || p.requiredHoldUsd < 0)
-      throw new PlanError('Missing or invalid credit hold.')
+    if (placement.holdEachUsd === undefined) throw new PlanError('Missing or invalid credit hold.')
     const estimate = p.estimatedCostUsd ?? perHour / 4
     if (!Number.isFinite(estimate) || estimate < 0) throw new PlanError('Invalid provider estimate.')
     placement.estimateEachUsd = Math.max(estimate, perHour / 4)

@@ -48,6 +48,21 @@ function mock(count = 4, overrides = {}) {
   return { live, api, driver, workers }
 }
 
+test('provider hold diagnostics expose only nonnegative numbers and pilots require them', async () => {
+  const { api } = mock()
+  const quote = api.plan
+  for (const hold of [{ detail: 'private-marker' }, 'private-marker', -1, Infinity, NaN, null, 0, 0.1]) {
+    api.plan = async request => ({ ...await quote(request), creditBalanceUsd: 1, requiredHoldUsd: hold })
+    const { placements } = await plan(api, 4, 0.5)
+    if (Number.isFinite(hold) && hold >= 0) {
+      assert.ok(placements.every(p => p.holdEachUsd === hold))
+    } else {
+      assert.ok(placements.every(p => !Object.hasOwn(p, 'holdEachUsd')))
+      await assert.rejects(plan(api, 4, 0.5, { pilot: true }), /invalid credit hold/)
+    }
+  }
+})
+
 test('reject excessive or unknown rates', async () => {
   const { api } = mock()
   assert.equal((await plan(api, 4, 1)).atQuotedRatesUsd, 0.25)
