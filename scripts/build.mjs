@@ -4,9 +4,14 @@ import { dirname, join } from 'node:path'
 import { publicReplay } from '../cloud/export.mjs'
 import { createHash } from 'node:crypto'
 import { verify, play } from '../engine/index.mjs'
+import { validateLifecycle } from '../web/lifecycle.js'
 
 const read = (p) => readFileSync(p, 'utf8')
 const examples = new Map([
+  ['--sixteen-replay', {
+    file: 'breakwater-16.json',
+    sha256: 'e6946c90860f5baf6e07c1d105850f6b1f0225ee5abd37c27f18a8d45f98bd97'
+  }],
   ['--pilot-replay', {
     file: 'breakwater.json',
     sha256: '55db428a9047814c8e9e76213da097ca6f975165276e2727d1acce96fd678f90'
@@ -17,18 +22,19 @@ const examples = new Map([
   }]
 ])
 
-async function loadReplay(path) {
-  if (!path) return publicReplay(await play({ seed: 317, count: 8 }))
+async function loadReplay(path = '--sixteen-replay') {
+  if (path === '--local') return publicReplay(await play({ seed: 317, count: 8 }))
   // Only reviewed exports may bypass the private fleet manifest check.
   const example = examples.get(path)
   if (example) {
-    const raw = read(new URL('../examples/' + example.file, import.meta.url))
+    const raw = readFileSync(new URL('../examples/' + example.file, import.meta.url))
     const digest = createHash('sha256').update(raw).digest('hex')
     if (digest !== example.sha256) {
       throw Error('Bundled pilot export changed. Review it before rendering.')
     }
     const replay = JSON.parse(raw)
     verify(replay)
+    validateLifecycle(replay)
     return replay
   }
   try {
@@ -43,7 +49,9 @@ async function loadReplay(path) {
   }
 }
 
-const replay = await loadReplay(process.argv[2])
+const [source, ...rest] = process.argv.slice(2)
+if (source === '' || rest.length) throw Error('Specify at most one replay file or demo option.')
+const replay = await loadReplay(source)
 const { outputFiles } = await build({
   entryPoints: ['web/player.js'],
   bundle: true,

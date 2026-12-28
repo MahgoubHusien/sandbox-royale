@@ -5,13 +5,15 @@ import { resolve, join } from 'node:path'
 import { rehearse } from '../cloud/rehearsal.mjs'
 
 const [source, ...rest] = process.argv.slice(2)
-if (!source || rest.length) throw Error('Specify one match file, --eight-replay, --pilot-replay or --rehearsal')
+if (source === '' || rest.length) throw Error('Specify at most one replay file or demo option.')
 mkdirSync('artifacts', { recursive: true })
 const output = mkdtempSync(resolve('artifacts', 'render-'))
-let input = ['--pilot-replay', '--eight-replay'].includes(source) ? source : resolve(source)
+// Let the builder own the default recording and the list of reviewed options.
+let input = process.argv.slice(2)
 if (source === '--rehearsal') {
-  input = join(output, 'rehearsal.json')
-  writeFileSync(input, JSON.stringify(await rehearse()))
+  const path = join(output, 'rehearsal.json')
+  writeFileSync(path, JSON.stringify(await rehearse()))
+  input = [path]
 }
 const env = { PATH: process.env.PATH, ROYALE_OUTPUT: output }
 for (const key of ['CHROME', 'FPS', 'LANG', 'TMPDIR']) {
@@ -24,6 +26,6 @@ function run(...args) {
     process.exit(1)
   }
 }
-run('scripts/build.mjs', input)
+run('scripts/build.mjs', ...input)
 run('scripts/movie.mjs')
 console.log('Review the HTML, JSON and video in', output)
