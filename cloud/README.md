@@ -2,6 +2,14 @@
 
 **Experimental.** Both the trusted pilot and a [four-agent hybrid match](../docs/pilot.md) completed on E2B and Modal. Start with the [four-worker counter](../docs/cloud.md). A failed plan or missing capability is a reason to stop. Never replace a cloud worker with a local bot.
 
+## Check OpenAI access without starting workers
+
+Run `python3 -I scripts/pilot.py auth` with `OPENAI_API_KEY` supplied by your secret manager. If the variable is absent, the launcher prompts privately in an interactive terminal. For the macOS login Keychain, run `python3 -I scripts/pilot.py auth --keychain` instead.
+
+The check makes one [model metadata request](https://developers.openai.com/api/reference/resources/models/methods/retrieve/) for the pilot model. It uses no ComputeSDK credentials and generates no tokens. A successful lookup confirms authentication and model visibility. Chat Completions permission, available quota and billing remain untested.
+
+Direct OpenAI hybrid and generated runs repeat this check with the selected model and key before requesting compute quotes. A rejected key, missing model read permission, timeout or unexpected response stops the run before provisioning. Fix the cause and run the standalone check again. Compute-only plans, trusted runs, isolation checks and the separate ngrok gateway skip this lookup.
+
 ## Four-fighter pilot (default)
 
 Use a trusted checkout with Node 24, Python 3 and `npm ci --ignore-scripts`. Run each stage separately from the repository root. The launcher reads credentials from an operator secret manager via environment variables or prompts privately in a terminal. Never put keys in command arguments, chat or Git.
@@ -106,7 +114,9 @@ The checker compares match.json with fleet.json. It verifies gameplay, distinct 
 
 In Keychain Access, create two generic password items in the login keychain. Use account `sandbox-royale` for both. Set the item names to `sandbox-royale-compute` and `sandbox-royale-openai`. Enter each key directly into its password field. Use a trusted checkout and PATH.
 
-Add `--keychain` to either pilot command. The preview reads only the ComputeSDK item. Hybrid also reads the OpenAI item. Access failures stop the launcher. The launcher passes the keys to the local Node controller through its environment. Approve access only for the intended run.
+To replace the OpenAI key, edit the password of `sandbox-royale-openai` in Keychain Access, save it and run `python3 -I scripts/pilot.py auth --keychain`. Approve access only for the intended check.
+
+With `--keychain`, the launcher reads only from the login keychain. The authentication check reads only OpenAI. The preview reads only ComputeSDK. Hybrid reads both. Access failures stop the launcher. The launcher passes the keys to the local Node controller through its environment.
 
 ```sh
 python3 -I scripts/pilot.py plan --count 16 --accept-local-cap --keychain

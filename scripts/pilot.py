@@ -18,7 +18,7 @@ def keychain_value(name):
     try:
         result = subprocess.run(
             ["/usr/bin/security", "find-generic-password", "-a", "sandbox-royale",
-             "-s", service, "-w"],
+             "-s", service, "-w", str(Path.home() / "Library/Keychains/login.keychain-db")],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env={"PATH": "/usr/bin:/bin"}, check=True, timeout=60,
         )
@@ -53,7 +53,7 @@ def keychain_node():
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("stage", choices=["plan", "trusted", "isolation", "hybrid"])
+    parser.add_argument("stage", choices=["auth", "plan", "trusted", "isolation", "hybrid"])
     parser.add_argument("--count", choices=["4", "8", "16"], default="4",
                         help="Default 4. With 16, allow $2.00 compute and $1.20 for hybrid model calls.")
     parser.add_argument("--keychain", action="store_true",
@@ -68,12 +68,18 @@ def main():
         parser.error("isolation requires --count 4")
     if args.supply_bwrap and args.stage not in ("isolation", "hybrid"):
         parser.error("--supply-bwrap requires isolation or hybrid")
-    if args.stage != "plan" and not args.approve_cost:
+    if args.stage == "auth" and (args.approve_cost or args.accept_local_cap):
+        parser.error("auth does not accept compute flags")
+    if args.stage not in ("auth", "plan") and not args.approve_cost:
         parser.error("paid stage requires --approve-cost")
 
     # No inherited platform overrides, Node preload scripts or unrelated keys.
     node = keychain_node() if args.keychain else "node"
     env = {"PATH": os.environ["PATH"]}
+    if args.stage == "auth":
+        env["OPENAI_API_KEY"] = credential("OPENAI_API_KEY", args.keychain)
+        os.chdir(ROOT)
+        return os.execvpe(node, [node, "cloud/auth.mjs"], env)
     env["COMPUTE_API_KEY"] = credential("COMPUTE_API_KEY", args.keychain)
     mode = "plan" if args.stage == "plan" else "run"
     command = [node, "cloud/cli.mjs", mode, "--pilot", "--count", args.count, "--hourly-cap", "0.5", "--seed", "317"]

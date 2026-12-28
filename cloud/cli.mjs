@@ -8,6 +8,7 @@ import { cleanup, fleet, plan, PlanError, roster } from './fleet.mjs'
 import { assess } from './evidence.mjs'
 import { checkPilotQuote, pilotCounts, pilotPlan, pilotTransport } from './pilot.mjs'
 import { broker, modelConfig } from './generate.mjs'
+import { openAIAuthError } from './auth.mjs'
 
 function save(path, value) {
   const tmp = path + '.tmp'
@@ -93,15 +94,20 @@ async function main() {
       (opts.generated && !opts['approve-model']))) return fail('Missing approval or hourly cap')
   const runId = randomUUID()
   const workers = roster(runId, count)
-  const config = pilot
-    ? {
-        model, key: process.env.OPENAI_API_KEY, gateway: 'openai',
-        request: pilotTransport(fetch, pilot.count), strategyTokens: pilot.strategyTokens
-      }
-    : undefined
-  const inference = command === 'run' && opts.generated
-    ? broker({ ...(config ?? modelConfig(process.env)), ids: workers.map(w => w.id), hybrid: opts.hybrid })
-    : undefined
+  let inference
+  if (command === 'run' && opts.generated) {
+    const config = pilot
+      ? {
+          model, key: process.env.OPENAI_API_KEY, gateway: 'openai',
+          request: pilotTransport(fetch, pilot.count), strategyTokens: pilot.strategyTokens
+        }
+      : modelConfig(process.env)
+    if (config.gateway === 'openai') {
+      const error = await openAIAuthError(config)
+      if (error) return fail(error + ' No workers requested.')
+    }
+    inference = broker({ ...config, ids: workers.map(w => w.id), hybrid: opts.hybrid })
+  }
   let quote
   try {
     if (localCap) console.warn('Local price checks only. Creation can incur charges before validation.')
