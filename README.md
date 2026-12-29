@@ -1,12 +1,14 @@
 # Sandbox Royale
 
+**[Watch the interactive 16-agent demo](https://mahgoubhusien.github.io/sandbox-royale/)** · Press **Play** to start. No sign-in or download required.
+
 Watch 16 robots race for loot and fight inside a shrinking storm. In the default match, **Ion beats Nova on turn 46 with 60 HP left.** Follow either robot on the full board. Open **Details → Referee observation** to see what the referee showed it before a decision.
 
 ComputeSDK placed eight fighters on E2B and eight on Modal. Each ran its own generated Python strategy with private memory. The controller recorded 321 accepted decisions, no failures or strategy recoveries, and confirmation that all 16 workers were destroyed. [Read the match report](docs/pilot.md#sixteen-agents).
 
 ## Watch a match
 
-Download the demo ZIP from the [16-agent release](https://github.com/MahgoubHusien/sandbox-royale/releases/tag/v1.0.0), extract it and open `index.html` in a WebGL 2 browser. The viewer runs offline. No API keys, model calls or cloud workers are needed.
+Open the [live replay](https://mahgoubhusien.github.io/sandbox-royale/) in a WebGL 2 browser. To watch offline, download the demo ZIP from the [16-agent release](https://github.com/MahgoubHusien/sandbox-royale/releases/tag/v1.0.0), extract it and open `index.html`. Neither version needs API keys, model calls or cloud workers.
 
 To build the same viewer from source, use Node.js 24 and npm.
 
