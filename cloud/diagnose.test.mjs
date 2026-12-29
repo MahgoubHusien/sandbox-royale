@@ -39,6 +39,19 @@ test('no additional probes for billing, permissions, quota or capacity failures'
   }
 })
 
+test('comparison stops on a non-validation refusal even under HTTP 400 or 422', async () => {
+  for (const code of ['insufficient_credits', 'forbidden', 'rate_limited', 'no_provider_configured', 'dry_run_unsupported']) {
+    const calls = []
+    const api = { async plan(request) {
+      calls.push(request.only[0])
+      if (!request.orderType) throw Object.assign(Error(), { status: 400 })
+      throw Object.assign(Error(), { status: request.only[0] === 'e2b' ? 400 : 422, code })
+    } }
+    await assert.rejects(plan(api, 4, 0.5, { pilot: true, diagnose: true }), /Comparison inconclusive/)
+    assert.deepEqual(calls.sort(), ['e2b', 'e2b', 'modal', 'modal'])
+  }
+})
+
 test('installed ComputeSDK serializes every comparison as a capped dry run', async t => {
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const body = JSON.parse(options.body)

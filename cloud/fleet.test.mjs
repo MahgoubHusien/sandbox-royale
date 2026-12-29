@@ -253,6 +253,29 @@ test('a terminal record for a different owner cannot confirm cleanup', async () 
   assert.ok(driver.lifecycle.some(e => e.type === 'unresolved'))
 })
 
+test('capped workers reject own-key placement before any command, upload or generation', async () => {
+  const { api, driver, live } = mock()
+  const create = api.create
+  let calls = 0
+  api.create = async options => {
+    assert.equal(options.byok, 'off')
+    const box = await create(options)
+    const info = box.getInfo
+    box.getInfo = async () => {
+      const result = await info()
+      result.metadata.placement.source = 'own-key'
+      return result
+    }
+    box.runCommand = box.filesystem.writeFile = async () => { calls++ }
+    return box
+  }
+  await assert.rejects(driver.prepare(async () => { calls++ }), /placement and rate validation/)
+  assert.equal(live.size, 4)
+  assert.equal(calls, 0)
+  assert.equal(await driver.close(), true)
+  assert.equal(live.size, 0)
+})
+
 test('local pilot checks fresh house rates and stops creating on drift', async () => {
   for (const mismatch of ['none', 'price', 'source', 'last-price']) {
     const count = mismatch === 'last-price' ? 16 : 4

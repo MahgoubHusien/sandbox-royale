@@ -1,4 +1,4 @@
-import { comparePreview, pricingRejected, rejected, validationHint } from './diagnose.mjs'
+import { comparePreview, pricingRejected, refusal, validationRejected, validationHint } from './diagnose.mjs'
 import { pilotCounts } from './pilot.mjs'
 import { initial, observation, sanitize } from '../engine/rules.mjs'
 import { createHash } from 'node:crypto'
@@ -37,35 +37,14 @@ function hourly(rate) {
 // Only fixed, locally controlled messages may cross the CLI boundary.
 export class PlanError extends Error {}
 
-function refusal(code, status) {
-  if (code === 'no_provider_configured') return 'No configured provider. Check managed routing.'
-  if (code === 'market_cap_required') return 'Market requires a price cap.'
-  if (code === 'market_access_required' || code === 'market_lane_not_approved') return 'Market access required.'
-  if (code === 'limit_not_met' || code === 'above_protection_limit') return 'Price limit not met.'
-  if (status === 401 || ['unauthorized', 'unauthenticated', 'invalid_api_key'].includes(code))
-    return 'Authentication rejected. Check the ComputeSDK key.'
-  if (status === 403 || code === 'forbidden') return 'Permission denied. Check project access.'
-  if (status === 402 || code === 'insufficient_credits') return 'Insufficient ComputeSDK credits.'
-  if (status === 429 || code === 'rate_limited') return 'Rate limited. Retry the preview later.'
-  if (status >= 500 && status < 600) return 'ComputeSDK service error. Retry the preview later.'
-  if (code === 'no_market_capacity') return 'No market capacity for this placement.'
-  if (code === 'dry_run_unsupported') return 'Dry run unsupported. Check the dashboard for leftover resources.'
-  if (['max_price_exceeded','price_too_high'].includes(code)) return 'Provider rate exceeds the ceiling.'
-  if (status === 400 || status === 422 || code === 'invalid_argument')
-    return 'Request rejected. Check the provider, size, routing and lifetime options.'
-  return 'No eligible placement confirmed for this size, price and lifetime.'
-}
-
 async function preview(api, request, diagnose) {
   try {
     return { p: await api.plan({ ...request, signal: AbortSignal.timeout(30000) }) }
   } catch (error) {
     if (['TimeoutError', 'AbortError'].includes(error?.name)) throw new PlanError('Preview timed out.')
     if (error instanceof TypeError && !error.status) throw new PlanError('Network or SDK request failed.')
-    if (rejected(error) && error?.code !== 'dry_run_unsupported') {
-      const reason = refusal(error?.code, error?.status)
+    if (validationRejected(error)) {
       const hint = validationHint(error)
-      if (!reason.startsWith('Request rejected.')) throw new PlanError(hint + ' · ' + reason)
       if (diagnose && request.maxPrice && pricingRejected(error)) {
         // Remove only the order cap. Never use this request for creation.
         const managed = { ...request }
@@ -397,7 +376,7 @@ export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, adv
       const meta = info.metadata
       if (!worker.handle || info.status !== 'running' || info.timeout !== ttlMs ||
           meta?.provider !== provider || meta.label !== label || meta.secrets?.length ||
-          (managedQuote && meta.placement?.source !== 'house') ||
+          meta.placement?.source === 'own-key' || (managedQuote && meta.placement?.source !== 'house') ||
           hourly(meta.placement?.rate) > (rates.get(provider) ?? ceiling)) throw Error('Placement, lifetime or price mismatch')
       stages.set(worker, 'workspace setup')
       if ((await setupCall(() => box.runCommand('mkdir -m 700 /tmp/royale', { timeout: 5000 }))).exitCode !== 0) {
