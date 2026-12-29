@@ -13,6 +13,8 @@ The controller requests four small sandboxes, two on E2B and two on Modal. Run o
 
 Once costs are approved, run `npm run cloud -- --approve-cost`. Save the printed run ID privately.
 
+The controller checks worker IDs and ownership labels before sending counter commands. If a provider returns no usable ID, the creation stays pending. Check the exact label in the provider dashboard before another run.
+
 The controller sends commands concurrently and waits for the round to finish. It requests a five-second command timeout and checks an eight-minute run budget between rounds. An in-flight call can outlast that budget. Confirm the ten-minute lifetime in the platform because the SDK may echo the requested value.
 
 Check the following before reporting success.
@@ -23,10 +25,10 @@ Check the following before reporting success.
 
 ## Recover an interrupted run
 
-Stop the original controller. From the same trusted checkout and account, replace the placeholder below with the run ID.
+Stop the original controller. From the same trusted checkout and account, set `RUN_ID` privately. Keep command history and terminal captures private. Use Node directly to avoid npm echoing the expanded argument.
 
 ```sh
-npm run cleanup -- "YOUR_RUN_ID"
+node probe.mjs cleanup "$RUN_ID"
 ```
 
 This retries deletion for known IDs in `runs/<uuid>/private.json`. Never publish that file or use a manifest supplied by someone else. If creation timed out before an ID arrived, check the dashboard for the exact label `royale-<uuid>-<letter>`. Confirm ownership before deleting anything. Verify termination and record unresolved resources. Test this recovery path before scaling up.

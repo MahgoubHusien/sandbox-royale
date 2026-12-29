@@ -18,7 +18,7 @@ flowchart TD
 
 The controller gives every survivor the same decision window. A delayed response cannot rewrite an earlier turn. The remote driver retires a timed-out worker because its command may still be mutating private memory. This sacrifices a fighter to prevent overlapping commands. Mark the run degraded if any decision fails.
 
-One cloud sandbox lasts for one fighter's match. The trusted Python supervisor stores a bounded dictionary between turns. The referee owns positions, inventory and hit points. The only cross-player interaction is through validated actions. One model generates strategies before play. Optional hybrid mode requests tactical advice every eight turns. Model credentials stay on the operator machine.
+One cloud sandbox lasts for one fighter's match. The trusted Python supervisor stores a bounded dictionary between turns. The referee owns positions, inventory and hit points. The only cross-player interaction is through validated actions. One model generates strategies before play. Optional hybrid mode requests tactical advice every eight turns. The controller authenticates directly with each service. Fighters receive their strategy and filtered observations. The controller keeps credentials out of worker inputs and model prompts.
 
 The [interface contract](contract.md) connects the referee, driver and viewer. The match ends after at most 64 turns. Infrastructure deadlines use elapsed wall time. The director compresses quiet turns and slows eliminations independently. Replays use the recorded health and event sequence even if the visuals interpolate movement.
 
@@ -35,7 +35,7 @@ The default viewer embeds the [16-agent Breakwater recording](pilot.md#sixteen-a
 
 The local sweep covers seeds 1–50 at each roster size. Mock transports exercise create failures, deadlines, ownership checks and cleanup. The local counter deliberately fails one worker. None of those exercises proves remote isolation.
 
-Before a public demo, verify actual placements, deadlines, isolation controls, teardown and billing in the provider dashboards. Publish only reviewed match fields and aggregate timings. A report with unknown execution provenance must remain labeled as such.
+Before a public demo, verify actual placements, deadlines, isolation controls, teardown and billing in the provider dashboards. The filtered replay includes fighter aliases, actions, game events, provider names, timings and model request outcomes. It omits worker handles, run IDs, source code, strategy digests and private memory. A report with unknown execution provenance must remain labeled as such.
 
 ## Four-fighter rehearsal
 

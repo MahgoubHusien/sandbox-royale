@@ -1,12 +1,12 @@
 # Sandbox Royale
 
-Watch 16 robots race for loot and fight inside a shrinking storm. In the default match, **Ion beats Nova on turn 46 with 60 HP left.** Follow either robot to see the board from its perspective and inspect the referee’s decisions.
+Watch 16 robots race for loot and fight inside a shrinking storm. In the default match, **Ion beats Nova on turn 46 with 60 HP left.** Follow either robot on the full board. Open **Details → Referee observation** to see what the referee showed it before a decision.
 
 ComputeSDK placed eight fighters on E2B and eight on Modal. Each ran its own generated Python strategy with private memory. The controller recorded 321 accepted decisions, no failures or strategy recoveries, and confirmation that all 16 workers were destroyed. [Read the match report](docs/pilot.md#sixteen-agents).
 
 ## Watch a match
 
-If you have the demo bundle, open `index.html` in a WebGL 2 browser. The viewer runs offline. No API keys, model calls or cloud workers are needed.
+Download the demo ZIP from the [16-agent release](https://github.com/MahgoubHusien/sandbox-royale/releases/tag/v1.0.0), extract it and open `index.html` in a WebGL 2 browser. The viewer runs offline. No API keys, model calls or cloud workers are needed.
 
 To build the same viewer from source, use Node.js 24 and npm.
 
@@ -41,7 +41,13 @@ This simulates a new match locally. Choose 4, 8, 16 or 32 robots. The viewer als
 
 With Chromium and FFmpeg (including `libx264`) installed, set `CHROME` to your browser executable. Run `npm run render` for a silent MP4 of the 16-agent match. The demo options above work with `render` too. Run `npm run render -- --rehearsal` for four trusted Python fighters on the local machine. The video is labeled **Mock replay** because no remote provider participates.
 
-For a completed cloud match, run `npm run render -- runs/<id>/match.json` with your private run ID. Keep the original fleet.json beside the match. The renderer checks both files, then writes a new folder under `artifacts/` with a standalone viewer, filtered replay and MP4. It never provisions compute. Review the outputs before sharing. The viewer disables saving imported JSON to avoid forwarding private metadata.
+For a completed cloud match, set `RUN_ID` privately and run `node scripts/render.mjs "runs/$RUN_ID/match.json"`. Keep the original `fleet.json` beside the match. The renderer checks both files, then writes a new folder under `artifacts/` with a standalone viewer, filtered replay and MP4. It never provisions compute.
+
+## Share a replay safely
+
+Use the reviewed release ZIP or inspect the files from one successful render. Copy only `index.html`, `match.json` and `royale.mp4` from that render into a fresh folder. A build replaces the HTML and JSON in `dist/` but can leave older videos and unrelated files there.
+
+Keep your checkout, private run directories, terminal captures and shell history private. They can contain credentials, run IDs and worker handles. The viewer disables saving imported JSON to avoid forwarding private metadata.
 
 ## Development
 
