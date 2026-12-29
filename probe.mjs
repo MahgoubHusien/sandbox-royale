@@ -88,13 +88,16 @@ async function step(w, t, box) {
     return { exitCode: e.code, stderr: e.stderr }
   }
 }
+const usableId = (id) => typeof id === 'string' && id.length > 0 && !/\s/.test(id)
+
 export async function retire(w, box, commit, api) {
   if (w.cleaned) return
   if (w.dir) rmSync(w.dir, { recursive: true, force: true })
   else if (w.id) {
+    check(usableId(w.id), 'Invalid counter worker ID')
     const current = box ?? (await api.getById(w.id))
     check(
-      current && w.label && (await current.getInfo()).metadata?.label === w.label,
+      current?.instanceId === w.id && w.label && (await current.getInfo()).metadata?.label === w.label,
       'Ownership mismatch'
     )
     await api.destroy(w.id)
@@ -115,7 +118,7 @@ export async function retire(w, box, commit, api) {
       await sleep(1000)
     }
     check(w.confirmation, 'cleanup unresolved')
-  } else if (w.pending) throw Error('unknown creation outcome, inspect run label in dashboard')
+  } else if (w.pending || w.label) throw Error('unknown creation outcome, inspect run label in dashboard')
   else return
   w.cleaned = true
   commit()
@@ -153,11 +156,15 @@ export async function run(cloud, client = api, root = 'runs') {
       w.label = label
       commit()
       const b = await client.create({ ...options(w.requested), label, idempotencyKey: label })
-      w.id = b.instanceId
+      // Leave the creation pending if a provider returned no usable handle.
+      const handle = b?.instanceId
+      check(usableId(handle), 'Missing counter worker ID')
+      w.id = handle
       w.pending = false
       boxes.set(w.alias, b)
       commit()
       const info = await b.getInfo()
+      check(info.metadata?.label === label, 'Ownership mismatch')
       w.actual = host(info)
       w.timeout = info.timeout
       commit()
@@ -216,7 +223,7 @@ export async function run(cloud, client = api, root = 'runs') {
     console.log(summary)
     check(
       cleanup.every((x) => x.status === 'fulfilled'),
-      'cleanup needs review for ' + id
+      'cleanup needs review'
     )
   }
 }
