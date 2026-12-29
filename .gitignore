@@ -1,3 +1,34 @@
 node_modules/
 runs/
 .env*
+
+# Local credentials and provider settings
+.npmrc
+.netrc
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*.json
+secrets/
+secrets*.json
+.compute/
+.ngrok/
+ngrok.yml
+ngrok.yaml
+# Local telemetry, recovery state and snapshots
+private.json*
+fleet.json*
+*.log
+*.sqlite*
+*.db
+*.db-*
+snapshots/
+replays/
+artifacts/
+*.bundle
+*.har
+.DS_Store
+dist/

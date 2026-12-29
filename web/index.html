@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'">
+<title>Sandbox Royale — Breakwater</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<canvas id="stage" aria-label="3D match replay"></canvas>
+<header><div class="brand"><svg viewBox="0 0 44 34" width="38" aria-hidden="true"><path fill="#62efd0" d="M0 30 12 3h8L8 30zm13 0L25 3h8L21 30zM27 30 39 3h5l-1 7-9 20z"/></svg>SANDBOX ROYALE</div>
+<div class="status"><span id="mode"></span><b id="alive"></b></div></header>
+<nav id="roster" aria-label="Follow a robot"></nav>
+<section id="fleet" hidden>* Sandbox log · unverified origin<span id="totals"></span><button id="timings" hidden>View timeline ↗</button></section>
+<div id="tag"></div>
+<section id="news" aria-live="polite"></section>
+<section id="result" hidden><small>FINAL RESULT</small><strong></strong><span></span></section>
+<main>
+<div id="tools">
+<button id="camera">Director</button>
+<button id="load">Open replay</button><input type="file" id="file" hidden accept=".json">
+<button id="save">Save JSON</button>
+</div>
+<button id="card" aria-label="Inspect focused robot"><span id="avatar"></span><span class="details"><strong id="name"></strong><b id="hp"></b><small id="caption"></small></span><span class="chevron">›</span></button>
+<div id="transport">
+<button id="play" aria-label="Play"></button>
+<button id="back" aria-label="Previous turn">‹</button>
+<div id="stamp"></div>
+<input type="range" id="seek" aria-label="Replay position" min="0" step="0.001" value="0">
+<button id="next" aria-label="Next turn">›</button>
+<button id="speed">1×</button>
+<button id="info" aria-label="Match inspector">Details</button>
+</div>
+</main>
+<aside hidden><button id="close" aria-label="Close inspector">×</button>
+<small>REPLAY INSPECTOR</small>
+<h2 id="identity"></h2><div id="facts"></div>
+<h3>Decision</h3><pre id="action"></pre>
+<details><summary>Referee observation</summary><pre id="view"></pre></details>
+<h3>Events this turn</h3><div id="feed"></div>
+<h3>Execution</h3><div id="log"></div>
+<button id="reset">Restart match</button>
+</aside>
+<dialog id="timing" aria-labelledby="timing-title">
+<form method="dialog"><button aria-label="Close timeline">×</button></form>
+<small>CONTROLLER LOG · UNVERIFIED ORIGIN</small>
+<h2 id="timing-title">Sandbox timeline</h2>
+<p>Select a row for times from controller start.<br>Setup · <b>Ready</b> · <em>Cleanup</em> · Time to close</p>
+<div id="workers"></div>
+<p id="tail"></p>
+<h3></h3><p id="latency"></p>
+</dialog>
+<div id="error" role="alert" hidden></div>
+<script>/*SCRIPT*/</script>
+</body></html>
