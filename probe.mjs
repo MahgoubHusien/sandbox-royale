@@ -1,4 +1,5 @@
 import { compute } from 'computesdk'
+import { refusal } from './cloud/diagnose.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
@@ -16,7 +17,8 @@ const check = (ok, msg) => {
   if (!ok) throw Error(msg)
 }
 export function host(info) {
-  return info.provider === 'platform' ? info.metadata?.provider : info.provider
+  const provider = info.provider === 'platform' ? info.metadata?.provider : info.provider
+  return providers.includes(provider) ? provider : undefined
 }
 export async function batch(items, fn) {
   const results = await Promise.allSettled(items.map(async (x) => fn(x)))
@@ -37,21 +39,27 @@ function save(path, data) {
   writeFileSync(path + '.tmp', JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flush: true })
   renameSync(path + '.tmp', path)
 }
-async function plan() {
+const amount = (value) => Number.isFinite(value) && value >= 0 ? value : undefined
+
+export async function plan(client = api) {
   let ok = true
   for (const name of providers.slice(0, 2)) {
-    const p = await api.plan(options(name))
+    const p = await client.plan(options(name))
+    const confirmed = p.ok === true && p.placement?.provider === name
+    const rate = p.rate
+    // Provider responses may include private account data, even in errors.
     console.log({
       requested: name,
       quantity: 2,
-      placement: p.placement?.provider,
-      ok: p.ok,
-      reason: p.reason,
-      rate: p.rate,
-      estimatedUsdEach: p.estimatedCostUsd,
-      holdUsdEach: p.requiredHoldUsd
+      placement: confirmed ? name : undefined,
+      ok: confirmed,
+      reason: confirmed ? undefined : refusal(p.reason),
+      rate: amount(rate?.usd) !== undefined && ['second', 'minute', 'hour'].includes(rate.per)
+        ? { usd: rate.usd, per: rate.per } : undefined,
+      estimatedUsdEach: amount(p.estimatedCostUsd),
+      holdUsdEach: amount(p.requiredHoldUsd)
     })
-    ok &&= p.ok && p.placement?.provider === name
+    ok &&= confirmed
   }
   check(ok, 'Placement unavailable or unconfirmed')
 }
@@ -132,7 +140,7 @@ export async function run(cloud, client = api, root = 'runs') {
     process.once(signal, () => {
       stop = true
     })
-  console.log('Run', id, client !== api ? 'mock' : cloud ? 'cloud' : 'local processes only')
+  if (client === api) console.log('Run', id, cloud ? 'cloud' : 'local processes only')
   commit()
   try {
     await batch(roster, async (w) => {

@@ -37,5 +37,5 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const report = 'runs/' + id + '/report.json'
   verifyLocal(JSON.parse(readFileSync(report, 'utf8')))
   console.log('Local checks passed. D failed on round 50. A, B and C finished round 100.')
-  console.log('Cloud execution was not tested. Report:', report)
+  console.log('Cloud execution was not tested.')
 }

@@ -1,6 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {play, verify} from './index.mjs'
+
+test('replay verification errors omit private paths and input excerpts', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'verify-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const file = join(dir, 'private-marker.json')
+  for (const data of [null, 'private-marker', '{"version":"private-marker"}']) {
+    if (data) writeFileSync(file, data)
+    const result = spawnSync(process.execPath, ['engine/cli.mjs', 'verify', file], {
+      encoding: 'utf8', env: {}
+    })
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /^Replay verification failed/)
+    assert.doesNotMatch(result.stderr, /private-marker/)
+  }
+  const result = spawnSync(process.execPath, ['engine/cli.mjs', 'play', '--out', join(file, 'out.json')], {
+    encoding: 'utf8', env: {}
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /^Local replay creation failed/)
+  assert.doesNotMatch(result.stderr, /private-marker/)
+})
 
 test('all arena sizes support deterministic serializable matches', async () => {
   for (const count of [4, 8, 16, 32]) {

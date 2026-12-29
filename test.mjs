@@ -4,10 +4,29 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { run, validate, host, retire } from './probe.mjs'
+import { run, validate, host, retire, plan } from './probe.mjs'
 test('platform needs a real provider', () => {
   assert.equal(host({ provider: 'platform' }), undefined)
   assert.equal(host({ provider: 'platform', metadata: { provider: 'modal' } }), 'modal')
+  assert.equal(host({ provider: 'private-marker' }), undefined)
+})
+test('counter previews allow only confirmed providers, known units and numeric costs', async t => {
+  const rows = []
+  t.mock.method(console, 'log', row => rows.push(row))
+  const marker = 'private-marker'
+  const client = { async plan({ only: [provider] }) {
+    return provider === 'e2b'
+      ? { ok: true, placement: { provider }, rate: { usd: 0.25, per: 'hour', debug: marker },
+          requiredHoldUsd: 0, estimatedCostUsd: 0.05 }
+      : { ok: marker, placement: { provider: marker }, reason: marker, rate: { usd: 1, per: marker },
+          requiredHoldUsd: { detail: marker }, estimatedCostUsd: marker }
+  } }
+  await assert.rejects(plan(client), /Placement unavailable/)
+  assert.doesNotMatch(JSON.stringify(rows), /private-marker/)
+  assert.deepEqual(rows[0].rate, { usd: 0.25, per: 'hour' })
+  assert.equal(rows[0].holdUsdEach, 0)
+  assert.equal(rows[1].ok, false)
+  assert.equal(rows[1].rate, undefined)
 })
 test('reject stale or cross-worker output and unexpected errors', () => {
   for (const [owner, count] of [
