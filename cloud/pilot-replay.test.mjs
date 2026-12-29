@@ -1,12 +1,51 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { verify } from '../engine/index.mjs'
 import { validateLifecycle } from '../web/lifecycle.js'
 import { timingReport } from '../web/timing.js'
+
+test('build errors omit input excerpts, checkout paths and private output paths', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'private-marker-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'bad.json')
+  writeFileSync(file, 'private-marker')
+  for (const args of [[file], ['--local']]) {
+    const result = spawnSync(process.execPath, ['scripts/build.mjs', ...args], {
+      env: { PATH: process.env.PATH, ROYALE_OUTPUT: file }, encoding: 'utf8'
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /^(Replay export refused|Viewer build failed)/)
+    assert.ok(!result.stderr.includes(process.cwd()))
+    assert.doesNotMatch(result.stderr, /private-marker/)
+  }
+})
+
+test('renderer reports a relative output folder and withholds child diagnostics', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'private-marker-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const entry = fileURLToPath(new URL('../scripts/render.mjs', import.meta.url))
+  const render = () => spawnSync(process.execPath, [entry], {
+    cwd, encoding: 'utf8', env: { PATH: process.env.PATH }
+  })
+  // Stand in for the builder and encoder without opening a browser.
+  mkdirSync(join(cwd, 'scripts'))
+  writeFileSync(join(cwd, 'scripts/build.mjs'), '')
+  const movie = join(cwd, 'scripts/movie.mjs')
+  writeFileSync(movie, "throw Error('private-marker')")
+  const failed = render()
+  assert.equal(failed.status, 1)
+  assert.match(failed.stderr, /^Render failed/)
+  assert.doesNotMatch(failed.stdout + failed.stderr, /private-marker/)
+  writeFileSync(movie, '')
+  const success = render()
+  assert.equal(success.status, 0)
+  assert.match(success.stdout.trim(), / in artifacts\/render-[\w-]+$/)
+})
 
 test('default and explicit sixteen-agent builds use only the reviewed hybrid recording', t => {
   const output = mkdtempSync(join(tmpdir(), 'sixteen-replay-'))

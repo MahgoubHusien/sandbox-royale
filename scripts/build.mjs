@@ -22,6 +22,8 @@ const examples = new Map([
   }]
 ])
 
+class ReplayError extends Error {}
+
 async function loadReplay(path = '--sixteen-replay') {
   if (path === '--local') return publicReplay(await play({ seed: 317, count: 8 }))
   // Only reviewed exports may bypass the private fleet manifest check.
@@ -30,7 +32,7 @@ async function loadReplay(path = '--sixteen-replay') {
     const raw = readFileSync(new URL('../examples/' + example.file, import.meta.url))
     const digest = createHash('sha256').update(raw).digest('hex')
     if (digest !== example.sha256) {
-      throw Error('Bundled pilot export changed. Review it before rendering.')
+      throw new ReplayError('Bundled pilot export changed. Review it before rendering.')
     }
     const replay = JSON.parse(raw)
     verify(replay)
@@ -45,26 +47,34 @@ async function loadReplay(path = '--sixteen-replay') {
     return publicReplay(input, workers)
   } catch {
     // Native JSON and filesystem errors can include private values and paths.
-    throw Error('Replay export refused. Verify the match and its original fleet records.')
+    throw new ReplayError('Replay export refused. Verify the match and its original fleet records.')
   }
 }
 
-const [source, ...rest] = process.argv.slice(2)
-if (source === '' || rest.length) throw Error('Specify at most one replay file or demo option.')
-const replay = await loadReplay(source)
-const { outputFiles } = await build({
-  entryPoints: ['web/player.js'],
-  bundle: true,
-  write: false,
-  minify: true,
-  legalComments: 'inline',
-  define: { BUILTIN_REPLAY: JSON.stringify(replay) }
+async function main() {
+  const [source, ...rest] = process.argv.slice(2)
+  if (source === '' || rest.length) throw new ReplayError('Specify at most one replay file or demo option.')
+  const replay = await loadReplay(source)
+  const { outputFiles } = await build({
+    entryPoints: ['web/player.js'],
+    bundle: true,
+    logLevel: 'silent',
+    write: false,
+    minify: true,
+    legalComments: 'inline',
+    define: { BUILTIN_REPLAY: JSON.stringify(replay) }
+  })
+  const html = read('web/index.html')
+    .replace('/*STYLE*/', () => read('web/style.css'))
+    .replace('/*SCRIPT*/', () => outputFiles[0].text.replace(/<\/script/gi, '<\\/script'))
+  const output = process.env.ROYALE_OUTPUT || 'dist'
+  mkdirSync(output, { recursive: true })
+  writeFileSync(join(output, 'index.html'), html + '<!-- ' + read('node_modules/three/LICENSE') + ' -->')
+  writeFileSync(join(output, 'match.json'), JSON.stringify(replay))
+  console.log('Built replay ·', replay.mode, '· seed', replay.seed)
+}
+
+main().catch(error => {
+  console.error(error instanceof ReplayError ? error.message : 'Viewer build failed. Check the inputs and output directory.')
+  process.exitCode = 1
 })
-const html = read('web/index.html')
-  .replace('/*STYLE*/', () => read('web/style.css'))
-  .replace('/*SCRIPT*/', () => outputFiles[0].text.replace(/<\/script/gi, '<\\/script'))
-const output = process.env.ROYALE_OUTPUT || 'dist'
-mkdirSync(output, { recursive: true })
-writeFileSync(join(output, 'index.html'), html + '<!-- ' + read('node_modules/three/LICENSE') + ' -->')
-writeFileSync(join(output, 'match.json'), JSON.stringify(replay))
-console.log('Built replay ·', replay.mode, '· seed', replay.seed)
