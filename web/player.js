@@ -124,7 +124,7 @@ function draw() {
   text('name', name(actor))
   el('avatar').innerHTML = icon(idx)
   el('avatar').style.setProperty('--bot', colorOf(idx))
-  const action = replay.frames[Math.min(end, Math.floor(t) + 1)].decisions[actor]?.action
+  const action = frame.decisions[actor]?.action
   const state =
     action?.type === 'attack'
       ? 'Attacked ' + name(action.target)

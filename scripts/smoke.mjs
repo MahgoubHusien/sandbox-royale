@@ -28,6 +28,16 @@ try {
   await click('camera')
   assert.equal(await label('camera'), 'Tactical')
   if (bundled.mode === 'cloud' && bundled.roster.length === 16) {
+    // The featured duel changes from healing to attacking on consecutive turns.
+    if (bundled.frames[44]?.decisions.S12?.action.type === 'heal') {
+      await page.evaluate(() => window.renderTurn(44))
+      await page.locator('#roster button').nth(11).click()
+      await click('card')
+      assert.match(await label('facts'), /Turn 44/)
+      assert.match(await label('action'), /"type": "heal"/)
+      assert.match(await label('caption'), /Healing/i)
+      await click('close')
+    }
     await page.evaluate(n => window.renderTurn(n), bundled.frames.length - 1)
     const winner = bundled.roster.find(b => b.id === bundled.winner)
     assert.equal(await page.locator('#result strong').textContent(), winner ? winner.name + ' wins' : 'Draw')
