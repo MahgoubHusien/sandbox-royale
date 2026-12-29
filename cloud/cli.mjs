@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID, createHash } from 'node:crypto'
 import { parseArgs } from 'node:util'
 import { play, verify } from '../engine/index.mjs'
-import { cleanup, fleet, plan, PlanError, roster } from './fleet.mjs'
+import { fleet, plan, PlanError, recoverFleet, roster } from './fleet.mjs'
 import { assess } from './evidence.mjs'
 import { checkPilotQuote, pilotCounts, pilotPlan, pilotTransport } from './pilot.mjs'
 import { broker, modelConfig } from './generate.mjs'
@@ -29,16 +29,9 @@ async function recover(id) {
   for (const [i, worker] of workers.entries()) {
     if (worker.label !== expected[i].label || worker.id !== expected[i].id) throw Error()
   }
-  for (const worker of workers) {
-    try {
-      await cleanup(api, worker)
-    } catch {
-      worker.state = 'unresolved'
-    }
-    save(path, workers)
-    console.log(worker.id, worker.state)
-  }
-  if (workers.some(w => w.state === 'unresolved')) throw Error()
+  const clean = await recoverFleet(api, workers, () => save(path, workers))
+  for (const worker of workers) console.log(worker.id, worker.state)
+  if (!clean) fail('Cleanup or journal update failed. Reconcile the private manifest with the provider dashboard.')
 }
 
 async function main() {

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { play, verify } from '../engine/index.mjs'
-import { fleet, plan, roster } from './fleet.mjs'
+import { fleet, plan, recoverFleet, roster } from './fleet.mjs'
 
 function mock(count = 4, overrides = {}) {
   const live = new Map()
@@ -86,6 +86,32 @@ for (const count of [4, 8, 16, 32]) {
     assert.ok(!JSON.stringify(replay).includes('private-'))
   })
 }
+
+test('manual recovery continues after journal errors and reports incomplete persistence', async () => {
+  const { driver, api, live, workers } = mock()
+  await driver.prepare()
+  let writes = 0
+  const clean = await recoverFleet(api, workers, () => {
+    if (++writes === 1) throw Error('disk full')
+  })
+  assert.equal(writes, 4)
+  assert.equal(clean, false)
+  assert.equal(live.size, 0)
+  assert.ok(workers.every(w => w.state === 'destroyed'))
+  assert.equal(await recoverFleet(api, workers, () => {}), true)
+})
+
+test('manual recovery leaves mismatched owners alone and still cleans later workers', async () => {
+  const { driver, api, live, workers } = mock()
+  await driver.prepare()
+  workers[0].label = 'wrong'
+  const snapshots = []
+  const clean = await recoverFleet(api, workers, () => snapshots.push(workers.map(w => w.state)))
+  assert.equal(clean, false)
+  assert.equal(snapshots.length, 4)
+  assert.deepEqual(snapshots.at(-1), ['unresolved', 'destroyed', 'destroyed', 'destroyed'])
+  assert.deepEqual([...live.keys()], [workers[0].handle])
+})
 
 test('lost creation response reconciles by exact label', async () => {
   const { driver, api, live } = mock()

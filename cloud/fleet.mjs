@@ -283,6 +283,25 @@ export async function cleanup(api, worker, attempts = 4, timeoutMs = 60_000) {
   throw Error('Terminal status unconfirmed')
 }
 
+// A journal failure must not leave the rest of a validated fleet running.
+export async function recoverFleet(api, workers, checkpoint) {
+  let clean = true
+  for (const worker of workers) {
+    try {
+      await cleanup(api, worker)
+    } catch {
+      worker.state = 'unresolved'
+      clean = false
+    }
+    try {
+      checkpoint()
+    } catch {
+      clean = false
+    }
+  }
+  return clean
+}
+
 export function fleet({ api, workers, checkpoint, ceiling, signal, seed = 1, advise, managedQuote, bubblewrap, turnMs = 6000, cleanupMs = 60_000, setupMs = 75_000 }) {
   const opening = initial(workers.length, seed)
   const rates = new Map()

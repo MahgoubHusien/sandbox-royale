@@ -92,7 +92,7 @@ After stopping the old controller, use the same trusted checkout and account. Se
 npm run fleet -- cleanup --run-id "$RUN_ID"
 ```
 
-Recovery uses the private fleet manifest and checks ownership labels. A missing handle or unavailable terminal status can leave an unresolved result. Reconcile exact labels manually in the provider dashboard. Never publish raw manifests or logs.
+Recovery uses the private fleet manifest and checks ownership labels. It continues through the remaining workers if cleanup or a journal write fails, then exits with an error. A missing handle or unavailable terminal status can leave an unresolved result. Reconcile exact labels manually in the provider dashboard. Never publish raw manifests or logs.
 
 Only progress to 8, 16 and 32 after a clean smaller run with distinct handles, confirmed providers, no missed actions, verified state, observed teardown and affordable cost. Record actual timings and charges separately. The counters and matches have different manifests and cleanup commands.
 
