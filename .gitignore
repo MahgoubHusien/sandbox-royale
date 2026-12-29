@@ -20,6 +20,7 @@ ngrok.yml
 ngrok.yaml
 # Local telemetry, recovery state and snapshots
 private.json*
+fleet.json*
 *.log
 *.sqlite*
 *.db

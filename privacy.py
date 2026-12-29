@@ -16,6 +16,7 @@ def risks(text):
         "private path": r"(?i)/(?:Users|home|workspace/scratch)/[^/\s]+/|[A-Z]:\\Users\\",
         "URL credentials": r"https?://[^\s/]+:[^\s/]+@|[?&](?:sig|X-Amz-Signature|access_token)=",
         "email": r"(?i)[\w.+-]+@[\w.-]+\.[a-z]{2,}",
+        "private worker label": r"(?i)\broyale-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-(?:S\d{2}|[A-D])\b",
     }
     text = text.replace("codex@openai.com", "")
     text = re.sub(r"[\w.+-]+@users\.noreply\.github\.com\b", "", text)
@@ -57,7 +58,12 @@ def main():
             path = path.decode(errors="replace")
             check(oid, path)
             parts = PurePosixPath(path.lower()).parts
-            if set(parts) & {"runs","snapshots","secrets","replays","private.json",".npmrc",".netrc"} or parts[-1].startswith(".env") or path.lower().endswith((".key",".pem",".har",".p12",".pfx",".log",".sqlite",".bundle")):
+            name = parts[-1]
+            if (set(parts) & {"runs", "snapshots", "secrets", "replays", "private.json", ".npmrc", ".netrc",
+                             ".compute", ".ngrok", "ngrok.yml", "ngrok.yaml"}
+                    or name.startswith((".env", "private.json", "fleet.json", "id_rsa", "id_ed25519"))
+                    or (name.startswith(("credentials", "secrets")) and name.endswith(".json"))
+                    or name.endswith((".key", ".pem", ".har", ".p12", ".pfx", ".log", ".sqlite", ".db", ".bundle"))):
                 found.add((oid[:10], "sensitive filename"))
             if oid in seen:
                 continue

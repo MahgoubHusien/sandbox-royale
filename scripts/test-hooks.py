@@ -42,6 +42,22 @@ with tempfile.TemporaryDirectory() as tmp:
     git("commit", "-m", fixture, blocked=True)
     git("commit", "-m", "clean")
     git("push", "remote.git", "main")
+    # A copied manifest may contain opaque handles with no recognizable key.
+    copies = work / "copies"
+    for name in ("fleet.json", "Fleet.JSON.tmp", "private.json.tmp", "credentials.json", "secrets-backup.json"):
+        copies.mkdir(exist_ok=True)
+        path = copies / name
+        path.write_text('[{"handle":"opaque"}]')
+        git("add", "-f", "--", str(path))
+        git("commit", "-m", "copied manifest", blocked=True)
+        git("rm", "-q", "-f", "--", str(path))
+    for suffix in ("S01", "A"):
+        label = "royale-" + "00000000-0000-0000-0000-000000000000-" + suffix
+        file.write_text(label)
+        git("add", "example")
+        git("commit", "-m", "renamed manifest", blocked=True)
+    file.write_text("clean")
+    git("add", "example")
     git("tag", "-a", "preview", "-m", fixture)
     git("push", "remote.git", "preview", blocked=True)
     file.write_text(fixture)
