@@ -21,7 +21,7 @@ Run `npm run build` and open `dist/index.html` to watch the default match. Run `
 
 Ten decisions took more than a second, all within the first six turns. Select Jet in **View timeline** to inspect the longest cleanup. The controller queued it on turn 19 at 143.847 s and confirmed destruction at 210.252 s. At most four cleanups run concurrently. The 60-second deadline starts when a job leaves the queue, so the recorded interval can exceed 60 seconds.
 
-The [filtered recording](../examples/breakwater-16.json) matched a fresh export from the completed run. The offline assessment checked the game, worker identities, placements, inference slots and cleanup against the private manifest and journals. Each generated program had a distinct source digest. Different programs can still use similar tactics. Actual charges have not been reconciled.
+The [filtered recording](../examples/breakwater-16.json) matched a fresh export from the completed run. The offline assessment used the private match and fleet manifest to check the game, worker identities, placements, inference slots and cleanup. A separate comparison matched the lifecycle and inference journals to the records in the match. Each generated program had a distinct source digest. Different programs can still use similar tactics. Actual charges have not been reconciled.
 
 Two earlier 16-agent attempts stopped before gameplay. OpenAI rejected authentication in the first. In the second, a generated strategy failed its restricted opening check. The controller confirmed teardown of both fleets. The featured match passed authentication and all three [strategy checks](../cloud/README.md#scale-to-eight-or-sixteen-fighters).
 

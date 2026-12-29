@@ -1,7 +1,7 @@
 import { verifyLocal } from './scripts/verify-local.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { run, validate, host, retire, plan } from './probe.mjs'
@@ -40,7 +40,7 @@ test('reject stale or cross-worker output and unexpected errors', () => {
   assert.throws(() => validate({ alias: 'D' }, 50, { exitCode: 42, stderr: 'wrong fault' }))
   assert.throws(() => validate({ alias: 'D' }, 50, { exitCode: 42, stderr: 'warning\nEXPECTED_FAULT' }))
 })
-for (const fault of ['wrong host', 'partial create', 'normal', 'delete failed']) {
+for (const fault of ['wrong host', 'partial create', 'missing ID', 'blank ID', 'wrong label', 'normal', 'delete failed']) {
   test('fake transport / ' + fault, async (t) => {
     const root = mkdtempSync(tmpdir() + '/test-')
     t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -53,13 +53,17 @@ for (const fault of ['wrong host', 'partial create', 'normal', 'delete failed'])
         if (id === 'D') await sleep(15)
         live.add(id)
         return {
-          instanceId: id,
+          instanceId: id === 'A' && fault === 'missing ID' ? undefined
+            : id === 'A' && fault === 'blank ID' ? ' ' : id,
           async getInfo() {
             return {
               status: 'running',
               provider: 'platform',
               timeout: o.timeout,
-              metadata: { label: o.label, provider: fault === 'wrong host' ? 'other' : o.only[0] }
+              metadata: {
+                label: id === 'A' && fault === 'wrong label' ? 'unrelated' : o.label,
+                provider: fault === 'wrong host' ? 'other' : o.only[0]
+              }
             }
           },
           async runCommand(command) {
@@ -82,7 +86,17 @@ for (const fault of ['wrong host', 'partial create', 'normal', 'delete failed'])
     if (fault === 'normal') await run(true, client, root)
     else await assert.rejects(run(true, client, root), fault === 'wrong host' ? /placement/ : /cleanup/)
     assert.equal(calls, ['normal', 'delete failed'].includes(fault) ? 350 : 0)
-    assert.equal(live.size, fault === 'delete failed' ? 1 : 0)
+    if (['missing ID', 'blank ID', 'wrong label'].includes(fault)) {
+      assert.deepEqual([...live], ['A'])
+      const dir = root + '/' + readdirSync(root)[0]
+      const [worker] = JSON.parse(readFileSync(dir + '/private.json')).roster
+      assert.equal(worker.cleaned, undefined)
+      if (fault !== 'wrong label') {
+        assert.equal(worker.pending, true)
+        assert.equal(worker.id, undefined)
+      }
+      assert.equal(JSON.parse(readFileSync(dir + '/report.json')).summary.passed, false)
+    } else assert.equal(live.size, fault === 'delete failed' ? 1 : 0)
   })
 }
 
@@ -104,6 +118,7 @@ test('probe refuses to destroy a sandbox with the wrong ownership label', async 
   const api = {
     async getById() {
       return {
+        instanceId: worker.id,
         async getInfo() {
           return { metadata: { label: 'other' } }
         }
@@ -117,4 +132,11 @@ test('probe refuses to destroy a sandbox with the wrong ownership label', async 
     retire(worker, null, () => {}, api),
     /Ownership mismatch/
   )
+})
+
+test('counter recovery refuses an ambiguous older manifest or a different worker ID', async () => {
+  const worker = { label: 'expected', pending: false }
+  await assert.rejects(retire(worker, null, () => {}, {}), /unknown creation outcome/)
+  const box = { instanceId: 'other', async getInfo() { return { metadata: { label: 'expected' } } } }
+  await assert.rejects(retire({ ...worker, id: 'expected' }, box, () => {}, {}), /Ownership mismatch/)
 })
